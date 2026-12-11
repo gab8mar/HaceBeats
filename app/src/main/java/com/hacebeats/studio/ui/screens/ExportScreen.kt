@@ -18,26 +18,34 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import com.hacebeats.studio.audio.DevicePerformanceProfile
 import com.hacebeats.studio.ui.theme.MatrixBlack
 import com.hacebeats.studio.ui.theme.MatrixBorder
 import com.hacebeats.studio.ui.theme.MatrixGreen
 import com.hacebeats.studio.ui.theme.MatrixGreenContainer
+import com.hacebeats.studio.ui.theme.MatrixGreenDark
 import com.hacebeats.studio.ui.theme.MatrixSurface
 import com.hacebeats.studio.ui.theme.MatrixSurfaceElevated
 import com.hacebeats.studio.ui.theme.MatrixTextSecondary
 import com.hacebeats.studio.ui.theme.MatrixWhite
 
 @Composable
-fun ExportScreen(modifier: Modifier = Modifier) {
+fun ExportScreen(
+    performanceProfile: DevicePerformanceProfile,
+    isExporting: Boolean,
+    exportStatus: String,
+    lastExportedPath: String?,
+    audioTrackCount: Int,
+    onExportAndShare: (bitrateKbps: Int, preferWhatsApp: Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
     var selectedBitrate by remember { mutableIntStateOf(192) }
-    var statusMessage by remember { mutableStateOf("Listo para renderizado offline a MP3 (LAME en Fase 6)") }
 
     Column(
         modifier = modifier
@@ -52,6 +60,33 @@ fun ExportScreen(modifier: Modifier = Modifier) {
             style = MaterialTheme.typography.labelLarge,
             color = MatrixGreen
         )
+
+        // Perfil adaptativo de gama baja/media/alta (RFD-001 Sección 4)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(MatrixSurface)
+                .border(1.dp, MatrixGreenDark, RoundedCornerShape(8.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = "OPTIMIZACIÓN ADAPTATIVA DEL DISPOSITIVO",
+                style = MaterialTheme.typography.labelSmall,
+                color = MatrixGreen
+            )
+            Text(
+                text = "${performanceProfile.tierLabel} • RAM: ${performanceProfile.totalRamMb} MB",
+                style = MaterialTheme.typography.bodySmall,
+                color = MatrixWhite
+            )
+            Text(
+                text = "Pistas de audio en mezcla: $audioTrackCount + Secuenciador + Piano Roll",
+                style = MaterialTheme.typography.labelSmall,
+                color = MatrixTextSecondary
+            )
+        }
 
         Column(
             modifier = Modifier
@@ -98,46 +133,44 @@ fun ExportScreen(modifier: Modifier = Modifier) {
             }
 
             Text(
-                text = "Destino local: Music/HaceBeats/mi_beat_${selectedBitrate}k.mp3",
+                text = "Carpeta destino: ${lastExportedPath ?: "Music/HaceBeats/beat_${selectedBitrate}k.mp3"}",
                 style = MaterialTheme.typography.labelMedium,
                 color = MatrixTextSecondary
             )
         }
 
-        // Acción directa WhatsApp (RFD-001 Sección 3.6)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(8.dp))
-                .background(MatrixGreen)
-                .clickable {
-                    statusMessage = "Vista previa: envío directo a WhatsApp configurado (${selectedBitrate} kbps)."
+                .background(if (isExporting) MatrixGreenContainer else MatrixGreen)
+                .clickable(enabled = !isExporting) {
+                    onExportAndShare(selectedBitrate, true)
                 }
                 .padding(vertical = 14.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "RENDERIZAR Y COMPARTIR POR WHATSAPP",
+                text = if (isExporting) "RENDERIZANDO MP3..." else "RENDERIZAR Y COMPARTIR POR WHATSAPP",
                 style = MaterialTheme.typography.labelLarge,
-                color = MatrixBlack
+                color = if (isExporting) MatrixGreen else MatrixBlack
             )
         }
 
-        // Respaldo selector estándar Android
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(8.dp))
                 .background(MatrixSurface)
                 .border(1.dp, MatrixGreen, RoundedCornerShape(8.dp))
-                .clickable {
-                    statusMessage = "Vista previa: selector estándar FileProvider listo (${selectedBitrate} kbps)."
+                .clickable(enabled = !isExporting) {
+                    onExportAndShare(selectedBitrate, false)
                 }
                 .padding(vertical = 12.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "COMPARTIR CON SELECTOR ANDROID",
+                text = "EXPORTAR Y COMPARTIR (SELECTOR ANDROID)",
                 style = MaterialTheme.typography.labelLarge,
                 color = MatrixGreen
             )
@@ -152,7 +185,7 @@ fun ExportScreen(modifier: Modifier = Modifier) {
                 .padding(10.dp)
         ) {
             Text(
-                text = statusMessage,
+                text = exportStatus,
                 style = MaterialTheme.typography.labelMedium,
                 color = MatrixWhite
             )

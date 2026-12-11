@@ -4,12 +4,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -36,7 +40,29 @@ fun HaceBeatsApp() {
 
     var bpm by remember { mutableIntStateOf(128) }
     var isPlaying by remember { mutableStateOf(false) }
-    val engineInfo = remember { NativeAudioBridge.getEngineInfo() }
+    var engineInfo by remember { mutableStateOf(NativeAudioBridge.getEngineInfo()) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> {
+                    NativeAudioBridge.startEngine()
+                    engineInfo = NativeAudioBridge.getEngineInfo()
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    NativeAudioBridge.stopEngine()
+                    engineInfo = NativeAudioBridge.getEngineInfo()
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            NativeAudioBridge.stopEngine()
+        }
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -47,7 +73,15 @@ fun HaceBeatsApp() {
                 isPlaying = isPlaying,
                 engineInfo = engineInfo,
                 onBpmChange = { bpm = it },
-                onTogglePlay = { isPlaying = !isPlaying }
+                onTogglePlay = {
+                    isPlaying = !isPlaying
+                    if (!isPlaying) {
+                        NativeAudioBridge.allNotesOff()
+                    } else if (!NativeAudioBridge.isRunning()) {
+                        NativeAudioBridge.startEngine()
+                        engineInfo = NativeAudioBridge.getEngineInfo()
+                    }
+                }
             )
         },
         bottomBar = {

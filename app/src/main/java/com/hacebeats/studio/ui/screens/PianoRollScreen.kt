@@ -3,6 +3,8 @@ package com.hacebeats.studio.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,13 +22,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
+import com.hacebeats.studio.audio.NativeAudioBridge
 import com.hacebeats.studio.ui.theme.MatrixBlack
 import com.hacebeats.studio.ui.theme.MatrixBorder
 import com.hacebeats.studio.ui.theme.MatrixGreen
@@ -36,28 +42,46 @@ import com.hacebeats.studio.ui.theme.MatrixSurface
 import com.hacebeats.studio.ui.theme.MatrixSurfaceElevated
 import com.hacebeats.studio.ui.theme.MatrixTextSecondary
 import com.hacebeats.studio.ui.theme.MatrixWhite
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-private data class PianoKeyDef(val note: String, val isSharp: Boolean, val inMinorScale: Boolean)
+private data class PianoKeyDef(
+    val note: String,
+    val midiNote: Int,
+    val isSharp: Boolean,
+    val inMinorScale: Boolean
+)
+
+private data class InstrumentProgramDef(val programId: Int, val label: String)
+
+private val InstrumentPrograms = listOf(
+    InstrumentProgramDef(0, "Grand Piano"),
+    InstrumentProgramDef(1, "Sub Bass"),
+    InstrumentProgramDef(2, "Matrix Lead"),
+    InstrumentProgramDef(3, "SF2 Bank")
+)
 
 private val PianoOctaveKeys = listOf(
-    PianoKeyDef("C5", isSharp = false, inMinorScale = true),
-    PianoKeyDef("B4", isSharp = false, inMinorScale = false),
-    PianoKeyDef("A#4", isSharp = true, inMinorScale = true),
-    PianoKeyDef("A4", isSharp = false, inMinorScale = false),
-    PianoKeyDef("G#4", isSharp = true, inMinorScale = true),
-    PianoKeyDef("G4", isSharp = false, inMinorScale = true),
-    PianoKeyDef("F#4", isSharp = true, inMinorScale = false),
-    PianoKeyDef("F4", isSharp = false, inMinorScale = true),
-    PianoKeyDef("E4", isSharp = false, inMinorScale = false),
-    PianoKeyDef("D#4", isSharp = true, inMinorScale = true),
-    PianoKeyDef("D4", isSharp = false, inMinorScale = true),
-    PianoKeyDef("C#4", isSharp = true, inMinorScale = false),
-    PianoKeyDef("C4", isSharp = false, inMinorScale = true)
+    PianoKeyDef("C5", 72, isSharp = false, inMinorScale = true),
+    PianoKeyDef("B4", 71, isSharp = false, inMinorScale = false),
+    PianoKeyDef("A#4", 70, isSharp = true, inMinorScale = true),
+    PianoKeyDef("A4", 69, isSharp = false, inMinorScale = false),
+    PianoKeyDef("G#4", 68, isSharp = true, inMinorScale = true),
+    PianoKeyDef("G4", 67, isSharp = false, inMinorScale = true),
+    PianoKeyDef("F#4", 66, isSharp = true, inMinorScale = false),
+    PianoKeyDef("F4", 65, isSharp = false, inMinorScale = true),
+    PianoKeyDef("E4", 64, isSharp = false, inMinorScale = false),
+    PianoKeyDef("D#4", 63, isSharp = true, inMinorScale = true),
+    PianoKeyDef("D4", 62, isSharp = false, inMinorScale = true),
+    PianoKeyDef("C#4", 61, isSharp = true, inMinorScale = false),
+    PianoKeyDef("C4", 60, isSharp = false, inMinorScale = true)
 )
 
 @Composable
 fun PianoRollScreen(modifier: Modifier = Modifier) {
     var scaleGuideEnabled by remember { mutableStateOf(true) }
+    var selectedProgram by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
     var activeNotes by remember {
         mutableStateOf(
             setOf(
@@ -85,12 +109,12 @@ fun PianoRollScreen(modifier: Modifier = Modifier) {
         ) {
             Column {
                 Text(
-                    text = "PIANO ROLL // GRAND PIANO SF2",
+                    text = "PIANO ROLL // SÍNTESIS MIDI",
                     style = MaterialTheme.typography.labelLarge,
                     color = MatrixGreen
                 )
                 Text(
-                    text = "Escala guía: Do Menor (C Minor) • 16 pasos",
+                    text = "Toca el teclado izquierdo para sonar en vivo",
                     style = MaterialTheme.typography.bodySmall,
                     color = MatrixTextSecondary
                 )
@@ -116,7 +140,37 @@ fun PianoRollScreen(modifier: Modifier = Modifier) {
             }
         }
 
-        // Rejilla Piano Roll vertical con teclado MIDI fijo a la izquierda y celdas desplazables
+        // Selector de instrumento MIDI / SoundFont
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            InstrumentPrograms.forEach { prog ->
+                val selected = selectedProgram == prog.programId
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (selected) MatrixGreenContainer else MatrixSurface)
+                        .border(
+                            1.dp,
+                            if (selected) MatrixGreen else MatrixBorder,
+                            RoundedCornerShape(6.dp)
+                        )
+                        .clickable { selectedProgram = prog.programId }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = prog.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (selected) MatrixGreen else MatrixTextSecondary
+                    )
+                }
+            }
+        }
+
+        // Rejilla Piano Roll vertical con teclado MIDI táctil a la izquierda
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -133,24 +187,11 @@ fun PianoRollScreen(modifier: Modifier = Modifier) {
                         .height(34.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Tecla de piano lateral
-                    Box(
-                        modifier = Modifier
-                            .width(64.dp)
-                            .height(34.dp)
-                            .background(if (keyDef.isSharp) MatrixBlack else MatrixWhite)
-                            .border(0.5.dp, MatrixBorder),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        Text(
-                            text = keyDef.note,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (keyDef.isSharp) MatrixGreen else MatrixBlack,
-                            modifier = Modifier.padding(start = 8.dp)
-                        )
-                    }
+                    LivePianoKey(
+                        keyDef = keyDef,
+                        selectedProgram = selectedProgram
+                    )
 
-                    // Celdas MIDI de tiempo
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -173,10 +214,15 @@ fun PianoRollScreen(modifier: Modifier = Modifier) {
                                     .background(cellBg)
                                     .border(0.5.dp, cellBorder)
                                     .clickable {
-                                        activeNotes = if (isSelected) {
-                                            activeNotes - coord
+                                        if (isSelected) {
+                                            activeNotes = activeNotes - coord
                                         } else {
-                                            activeNotes + coord
+                                            activeNotes = activeNotes + coord
+                                            NativeAudioBridge.noteOn(keyDef.midiNote, 0.8f, selectedProgram)
+                                            scope.launch {
+                                                delay(180L)
+                                                NativeAudioBridge.noteOff(keyDef.midiNote)
+                                            }
                                         }
                                     }
                             )
@@ -185,5 +231,52 @@ fun PianoRollScreen(modifier: Modifier = Modifier) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LivePianoKey(
+    keyDef: PianoKeyDef,
+    selectedProgram: Int
+) {
+    var pressed by remember { mutableStateOf(false) }
+
+    val bgColor = when {
+        pressed -> MatrixGreen
+        keyDef.isSharp -> MatrixBlack
+        else -> MatrixWhite
+    }
+    val textColor = when {
+        pressed -> MatrixBlack
+        keyDef.isSharp -> MatrixGreen
+        else -> MatrixBlack
+    }
+
+    Box(
+        modifier = Modifier
+            .width(68.dp)
+            .height(34.dp)
+            .background(bgColor)
+            .border(0.5.dp, MatrixBorder)
+            .pointerInput(keyDef.midiNote, selectedProgram) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitFirstDown(requireUnconsumed = false)
+                        pressed = true
+                        NativeAudioBridge.noteOn(keyDef.midiNote, 0.9f, selectedProgram)
+                        waitForUpOrCancellation()
+                        pressed = false
+                        NativeAudioBridge.noteOff(keyDef.midiNote)
+                    }
+                }
+            },
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Text(
+            text = keyDef.note,
+            style = MaterialTheme.typography.labelMedium,
+            color = textColor,
+            modifier = Modifier.padding(start = 8.dp)
+        )
     }
 }

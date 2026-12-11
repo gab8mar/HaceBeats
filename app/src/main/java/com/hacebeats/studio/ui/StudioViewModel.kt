@@ -1,13 +1,17 @@
 package com.hacebeats.studio.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.hacebeats.studio.audio.AudioFileDecoder
 import com.hacebeats.studio.audio.NativeAudioBridge
 import com.hacebeats.studio.audio.VocalRecorder
+import com.hacebeats.studio.data.CloudCatalogRepository
 import com.hacebeats.studio.data.ProjectRepository
 import com.hacebeats.studio.data.db.AudioTrackEntity
 import com.hacebeats.studio.data.db.ChannelEntity
+import com.hacebeats.studio.data.db.CloudPackEntity
 import com.hacebeats.studio.data.db.HaceBeatsDatabase
 import com.hacebeats.studio.data.db.MidiNoteEntity
 import com.hacebeats.studio.data.db.ProjectEntity
@@ -44,6 +48,8 @@ data class StudioUiState(
     val isRecordingVocal: Boolean = false,
     val lastVocalPath: String? = null,
     val dspParams: DspUiParams = DspUiParams(),
+    val cloudPacks: List<CloudPackEntity> = emptyList(),
+    val lastImportedRawPath: String? = null,
     val engineInfo: String = "Inicializando Oboe...",
     val statusBanner: String? = null
 )
@@ -51,6 +57,7 @@ data class StudioUiState(
 class StudioViewModel(application: Application) : AndroidViewModel(application) {
     private val db = HaceBeatsDatabase.getInstance(application)
     private val repository = ProjectRepository(db.projectDao())
+    private val cloudRepository = CloudCatalogRepository(application, db.cloudPackDao())
 
     private val _uiState = MutableStateFlow(StudioUiState())
     val uiState: StateFlow<StudioUiState> = _uiState.asStateFlow()
@@ -80,6 +87,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 repository.observeAudioTracks(project.id).collect { tracks ->
                     _uiState.update { it.copy(audioTracks = tracks) }
                     syncAudioTracksWithNative(tracks)
+                }
+            }
+            launch {
+                cloudRepository.syncCatalog()
+            }
+            launch {
+                cloudRepository.observePacks().collect { packs ->
+                    _uiState.update { it.copy(cloudPacks = packs) }
                 }
             }
         }
@@ -454,6 +469,134 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             )
             _uiState.update {
                 it.copy(statusBanner = "Voz Sintética #$num generada (oscilador/vocoder) y guardada en Timeline")
+            }
+        }
+    }
+
+    fun importLocalAudioForRemix(uri: Uri) {
+        val projectId = _uiState.value.project.id.coerceAtLeast(1L)
+        val dir = File(getApplication<Application>().filesDir, "projects/proj_$projectId")
+        dir.mkdirs()
+        val rawWav = File(dir, "imported_${System.currentTimeMillis()}.wav")
+
+        _uiState.update { it.copy(statusBanner = "Decodificando pista local...") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val durMs = AudioFileDecoder.decodeUriToWav(getApplication(), uri, rawWav)
+            if (durMs <= 0L || !rawWav.exists()) {
+                _uiState.update { it.copy(statusBanner = "No se pudo decodificar el archivo de audio") }
+                return@launch
+            }
+            _uiState.update { it.copy(lastImportedRawPath = rawWav.absolutePath) }
+            val num = _uiState.value.audioTracks.count { it.trackType == "REMIX" } + 1
+            repository.addAudioTrack(
+                AudioTrackEntity(
+                    projectId = projectId,
+                    name = "Base Remix #$num",
+                    trackType = "REMIX",
+                    filePath = rawWav.absolutePath,
+                    durationMs = durMs
+                )
+            )
+            _uiState.update {
+                it.copy(statusBanner = "Base Remix #$num importada (${String.format("%.1f", durMs / 1000.0)}s). Ajusta Tempo/Pitch/Chops abajo.")
+            }
+        }
+    }
+
+    fun applyRemixTransform(
+        tempoScale: Float,
+        pitchSemitones: Int,
+        chopStart: Float,
+        chopEnd: Float,
+        reverse: Boolean
+    ) {
+        val srcPath = _uiState.value.lastImportedRawPath
+            ?: _uiState.value.audioTracks.firstOrNull { it.trackType == "REMIX" }?.filePath
+        if (srcPath == null || !File(srcPath).exists()) {
+            _uiState.update { it.copy(statusBanner = "Primero importa una pista local (MP3/WAV/OGG)") }
+            return
+        }
+        val projectId = _uiState.value.project.id.coerceAtLeast(1L)
+        val outWav = File(
+            getApplication<Application>().filesDir,
+            "projects/proj_$projectId/remix_wsola_${System.currentTimeMillis()}.wav"
+        )
+        _uiState.update { it.copy(statusBanner = "Procesando deformación WSOLA en C++...") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = NativeAudioBridge.processRemixTrack(
+                inputWavPath = srcPath,
+                outputWavPath = outWav.absolutePath,
+                tempoScale = tempoScale,
+                pitchSemitones = pitchSemitones,
+                chopStart = chopStart,
+                chopEnd = chopEnd,
+                reverse = reverse
+            )
+            if (!ok || !outWav.exists()) {
+                _uiState.update { it.copy(statusBanner = "Error aplicando WSOLA a la pista") }
+                return@launch
+            }
+            val num = _uiState.value.audioTracks.count { it.trackType == "REMIX" } + 1
+            repository.addAudioTrack(
+                AudioTrackEntity(
+                    projectId = projectId,
+                    name = "Remix WSOLA #$num",
+                    trackType = "REMIX",
+                    filePath = outWav.absolutePath,
+                    durationMs = 4000L,
+                    tempoScale = tempoScale,
+                    pitchSemitones = pitchSemitones,
+                    reversed = reverse
+                )
+            )
+            _uiState.update {
+                it.copy(statusBanner = "Remix WSOLA #$num guardado en Timeline")
+            }
+        }
+    }
+
+    fun syncCloudCatalog() {
+        viewModelScope.launch {
+            val msg = cloudRepository.syncCatalog()
+            _uiState.update { it.copy(statusBanner = msg) }
+        }
+    }
+
+    fun toggleCloudPackDownload(pack: CloudPackEntity) {
+        viewModelScope.launch {
+            if (pack.isDownloaded) {
+                cloudRepository.deletePackCache(pack)
+                _uiState.update { it.copy(statusBanner = "Caché liberado: ${pack.name}") }
+            } else {
+                _uiState.update { it.copy(statusBanner = "Descargando ${pack.name}...") }
+                val res = cloudRepository.downloadPack(pack)
+                res.onSuccess { updated ->
+                    if (updated.localPath.endsWith(".sf2", ignoreCase = true)) {
+                        NativeAudioBridge.loadSoundFont(updated.localPath)
+                    }
+                    _uiState.update { it.copy(statusBanner = "${updated.name} descargado y verificado (SHA-256)") }
+                }.onFailure { err ->
+                    _uiState.update { it.copy(statusBanner = "Descarga remota pendiente: ${err.message}") }
+                }
+            }
+        }
+    }
+
+    fun loadSoundFontFromUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val sf2Dir = File(getApplication<Application>().filesDir, "sound_cache/custom").apply { mkdirs() }
+            val dest = File(sf2Dir, "custom_${System.currentTimeMillis()}.sf2")
+            runCatching {
+                getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
+                    dest.outputStream().use { out -> input.copyTo(out) }
+                }
+            }
+            if (dest.exists() && NativeAudioBridge.loadSoundFont(dest.absolutePath)) {
+                updateSelectedProgram(3)
+                _uiState.update { it.copy(statusBanner = "SoundFont .sf2 cargado en Oboe (programa SF2 Bank)") }
+            } else {
+                dest.delete()
+                _uiState.update { it.copy(statusBanner = "Archivo .sf2 inválido o no soportado") }
             }
         }
     }

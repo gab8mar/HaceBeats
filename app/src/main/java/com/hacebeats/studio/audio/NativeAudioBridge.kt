@@ -41,6 +41,15 @@ object NativeAudioBridge {
     )
     private external fun nativeExtractMidiFromWav(wavPath: String, bpm: Int, maxSteps: Int): IntArray
     private external fun nativeRenderSynthVoice(inputWavPath: String, outputWavPath: String): Boolean
+    private external fun nativeProcessRemixTrack(
+        inputWavPath: String,
+        outputWavPath: String,
+        tempoScale: Float,
+        pitchSemitones: Int,
+        chopStart: Float,
+        chopEnd: Float,
+        reverse: Boolean
+    ): Boolean
 
     fun startEngine(): Boolean = if (libraryLoaded) nativeStartEngine() else false
 
@@ -142,5 +151,21 @@ object NativeAudioBridge {
 
     fun renderSynthVoice(inputWavPath: String, outputWavPath: String): Boolean {
         return if (libraryLoaded) nativeRenderSynthVoice(inputWavPath, outputWavPath) else false
+    }
+
+    fun processRemixTrack(
+        inputWavPath: String,
+        outputWavPath: String,
+        tempoScale: Float,
+        pitchSemitones: Int,
+        chopStart: Float,
+        chopEnd: Float,
+        reverse: Boolean
+    ): Boolean {
+        return if (libraryLoaded) {
+            nativeProcessRemixTrack(inputWavPath, outputWavPath, tempoScale, pitchSemitones, chopStart, chopEnd, reverse)
+        } else {
+            false
+        }
     }
 }

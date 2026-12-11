@@ -1,5 +1,8 @@
 package com.hacebeats.studio.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,12 +19,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import com.hacebeats.studio.data.db.CloudPackEntity
 import com.hacebeats.studio.ui.theme.MatrixBlack
 import com.hacebeats.studio.ui.theme.MatrixBorder
 import com.hacebeats.studio.ui.theme.MatrixGreen
@@ -32,31 +34,18 @@ import com.hacebeats.studio.ui.theme.MatrixSurfaceElevated
 import com.hacebeats.studio.ui.theme.MatrixTextSecondary
 import com.hacebeats.studio.ui.theme.MatrixWhite
 
-private data class SoundPackItem(
-    val id: String,
-    val name: String,
-    val format: String,
-    val category: String,
-    val sizeMb: String,
-    val sha256Preview: String
-)
-
-private val DefaultCatalogPreview = listOf(
-    SoundPackItem("pack_808", "Trap & Reggaeton 808 Kit", "ZIP / WAV", "Baterías", "6.4 MB", "sha256:9f4c...a21e"),
-    SoundPackItem("sf_piano", "Matrix Grand & Rhodes", "SF2", "Pianos", "11.2 MB", "sha256:3b81...77c0"),
-    SoundPackItem("sf_synth", "Cyber Leads & Pads", "SF3", "Sintetizadores", "4.8 MB", "sha256:e10a...4d92"),
-    SoundPackItem("pack_fx", "Risers, Chops & Vinyl FX", "ZIP / WAV", "Efectos", "3.9 MB", "sha256:5c12...8b04")
-)
-
 @Composable
-fun CloudSoundsScreen(modifier: Modifier = Modifier) {
-    val cachedPacks = remember {
-        mutableStateMapOf(
-            "pack_808" to true,
-            "sf_piano" to false,
-            "sf_synth" to false,
-            "pack_fx" to false
-        )
+fun CloudSoundsScreen(
+    packs: List<CloudPackEntity>,
+    onSyncCatalog: () -> Unit,
+    onToggleDownload: (CloudPackEntity) -> Unit,
+    onImportLocalSf2: (Uri) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val sf2Picker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onImportLocalSf2(uri)
     }
 
     Column(
@@ -67,25 +56,75 @@ fun CloudSoundsScreen(modifier: Modifier = Modifier) {
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text(
-            text = "SONIDOS EN NUBE GRATUITA (catalog.json)",
-            style = MaterialTheme.typography.labelLarge,
-            color = MatrixGreen
-        )
-        Text(
-            text = "Descarga bajo demanda de SoundFonts (.sf2/.sf3) y muestras WAV con verificación SHA-256 sin backend propio.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MatrixTextSecondary
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "SONIDOS EN NUBE GRATUITA",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MatrixGreen
+                )
+                Text(
+                    text = "Catálogo catalog.json con verificación SHA-256 sin backend propio.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MatrixTextSecondary
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(MatrixGreenContainer)
+                    .border(1.dp, MatrixGreen, RoundedCornerShape(6.dp))
+                    .clickable(onClick = onSyncCatalog)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = "SINCRONIZAR",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MatrixGreen
+                )
+            }
+        }
 
-        DefaultCatalogPreview.forEach { pack ->
-            val isCached = cachedPacks[pack.id] == true
+        // Opción directa para cargar cualquier banco SoundFont .sf2 local del dispositivo
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(MatrixSurfaceElevated)
+                .border(1.dp, MatrixGreenDark, RoundedCornerShape(8.dp))
+                .clickable { sf2Picker.launch(arrayOf("*/*")) }
+                .padding(10.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "+ CARGAR SOUNDFONT (.SF2) LOCAL EN EL MOTOR OBOE",
+                style = MaterialTheme.typography.labelMedium,
+                color = MatrixGreen
+            )
+        }
+
+        packs.forEach { pack ->
+            val sizeMb = String.format("%.1f MB", pack.sizeBytes / (1024.0 * 1024.0))
+            val shaShort = if (pack.sha256.length > 12) {
+                "sha256:${pack.sha256.take(6)}...${pack.sha256.takeLast(4)}"
+            } else {
+                "sha256:${pack.sha256}"
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
                     .background(MatrixSurface)
-                    .border(1.dp, if (isCached) MatrixGreenDark else MatrixBorder, RoundedCornerShape(8.dp))
+                    .border(
+                        1.dp,
+                        if (pack.isDownloaded) MatrixGreenDark else MatrixBorder,
+                        RoundedCornerShape(8.dp)
+                    )
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -121,12 +160,12 @@ fun CloudSoundsScreen(modifier: Modifier = Modifier) {
                 ) {
                     Column {
                         Text(
-                            text = "${pack.category} • ${pack.sizeMb}",
+                            text = "${pack.category} • $sizeMb",
                             style = MaterialTheme.typography.bodySmall,
                             color = MatrixTextSecondary
                         )
                         Text(
-                            text = pack.sha256Preview,
+                            text = shaShort,
                             style = MaterialTheme.typography.labelSmall,
                             color = MatrixTextSecondary
                         )
@@ -135,19 +174,19 @@ fun CloudSoundsScreen(modifier: Modifier = Modifier) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .background(if (isCached) MatrixSurfaceElevated else MatrixGreenContainer)
+                            .background(if (pack.isDownloaded) MatrixSurfaceElevated else MatrixGreenContainer)
                             .border(
                                 1.dp,
-                                if (isCached) MatrixBorder else MatrixGreen,
+                                if (pack.isDownloaded) MatrixBorder else MatrixGreen,
                                 RoundedCornerShape(6.dp)
                             )
-                            .clickable { cachedPacks[pack.id] = !isCached }
+                            .clickable { onToggleDownload(pack) }
                             .padding(horizontal = 12.dp, vertical = 7.dp)
                     ) {
                         Text(
-                            text = if (isCached) "EN CACHÉ (LIBERAR)" else "DESCARGAR",
+                            text = if (pack.isDownloaded) "EN CACHÉ (LIBERAR)" else "DESCARGAR",
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (isCached) MatrixTextSecondary else MatrixGreen
+                            color = if (pack.isDownloaded) MatrixTextSecondary else MatrixGreen
                         )
                     }
                 }

@@ -2,6 +2,7 @@ package com.hacebeats.studio.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -59,6 +60,8 @@ fun TimelineRemixScreen(
     onConvertVocalToMidi: () -> Unit,
     onRenderSynthVoice: () -> Unit,
     onUpdateDspParams: (DspUiParams) -> Unit,
+    onImportAudioForRemix: (Uri) -> Unit,
+    onApplyRemixTransform: (Float, Int, Float, Float, Boolean) -> Unit,
     onToggleTrackMute: (AudioTrackEntity) -> Unit,
     onDeleteTrack: (AudioTrackEntity) -> Unit,
     modifier: Modifier = Modifier
@@ -71,9 +74,16 @@ fun TimelineRemixScreen(
             onToggleVocalRecord()
         }
     }
+    val audioPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onImportAudioForRemix(uri)
+    }
 
     var tempoScale by remember { mutableFloatStateOf(1.0f) }
     var pitchSemitones by remember { mutableIntStateOf(0) }
+    var chopStart by remember { mutableFloatStateOf(0.0f) }
+    var chopEnd by remember { mutableFloatStateOf(1.0f) }
     var reverseEnabled by remember { mutableStateOf(false) }
 
     Column(
@@ -261,11 +271,31 @@ fun TimelineRemixScreen(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                text = "DEFORMACIÓN DE PISTA (REMIX)",
-                style = MaterialTheme.typography.labelMedium,
-                color = MatrixGreen
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "DEFORMACIÓN DE PISTA (REMIX WSOLA)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MatrixGreen
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MatrixGreenContainer)
+                        .border(1.dp, MatrixGreen, RoundedCornerShape(6.dp))
+                        .clickable { audioPicker.launch(arrayOf("audio/*")) }
+                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = "+ IMPORTAR MP3/WAV",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MatrixGreen
+                    )
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -307,10 +337,22 @@ fun TimelineRemixScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Modo Reversa / Chops",
+                    text = "Corte (Chop): ${(chopStart * 100).roundToInt()}% – ${(chopEnd * 100).roundToInt()}%",
                     style = MaterialTheme.typography.bodySmall,
                     color = MatrixTextSecondary
                 )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    RemixAdjustButton("0-50%") { chopStart = 0.0f; chopEnd = 0.5f }
+                    RemixAdjustButton("25-75%") { chopStart = 0.25f; chopEnd = 0.75f }
+                    RemixAdjustButton("100%") { chopStart = 0.0f; chopEnd = 1.0f }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
@@ -321,12 +363,28 @@ fun TimelineRemixScreen(
                             RoundedCornerShape(6.dp)
                         )
                         .clickable { reverseEnabled = !reverseEnabled }
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
                 ) {
                     Text(
                         text = if (reverseEnabled) "REVERSE ON" else "REVERSE OFF",
                         style = MaterialTheme.typography.labelMedium,
                         color = if (reverseEnabled) MatrixGreen else MatrixTextSecondary
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MatrixGreen)
+                        .clickable {
+                            onApplyRemixTransform(tempoScale, pitchSemitones, chopStart, chopEnd, reverseEnabled)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = "APLICAR REMIX WSOLA",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MatrixBlack
                     )
                 }
             }

@@ -27,8 +27,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import com.hacebeats.studio.data.db.AudioTrackEntity
+import com.hacebeats.studio.ui.theme.MatrixAmber
 import com.hacebeats.studio.ui.theme.MatrixBlack
 import com.hacebeats.studio.ui.theme.MatrixBorder
+import com.hacebeats.studio.ui.theme.MatrixDanger
 import com.hacebeats.studio.ui.theme.MatrixGreen
 import com.hacebeats.studio.ui.theme.MatrixGreenContainer
 import com.hacebeats.studio.ui.theme.MatrixGreenDark
@@ -38,26 +41,16 @@ import com.hacebeats.studio.ui.theme.MatrixTextSecondary
 import com.hacebeats.studio.ui.theme.MatrixWhite
 import kotlin.math.roundToInt
 
-private data class TimelineTrackUi(
-    val title: String,
-    val type: String,
-    val activeBars: List<Boolean>
-)
-
 @Composable
-fun TimelineRemixScreen(modifier: Modifier = Modifier) {
+fun TimelineRemixScreen(
+    audioTracks: List<AudioTrackEntity>,
+    onToggleTrackMute: (AudioTrackEntity) -> Unit,
+    onDeleteTrack: (AudioTrackEntity) -> Unit,
+    modifier: Modifier = Modifier
+) {
     var tempoScale by remember { mutableFloatStateOf(1.0f) }
     var pitchSemitones by remember { mutableIntStateOf(0) }
     var reverseEnabled by remember { mutableStateOf(false) }
-
-    val tracks = remember {
-        listOf(
-            TimelineTrackUi("Track 1 • Batería", "PATRÓN", listOf(true, true, true, true)),
-            TimelineTrackUi("Track 2 • Piano MIDI", "MIDI", listOf(false, true, true, true)),
-            TimelineTrackUi("Track 3 • Voz / Tarareo", "VOZ", listOf(false, false, true, true)),
-            TimelineTrackUi("Track 4 • Pista Remix", "CHOP", listOf(true, true, false, true))
-        )
-    }
 
     Column(
         modifier = modifier
@@ -68,12 +61,12 @@ fun TimelineRemixScreen(modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = "TIMELINE MULTIPISTA & REMIX",
+            text = "TIMELINE MULTIPISTA & PISTAS GUARDADAS",
             style = MaterialTheme.typography.labelLarge,
             color = MatrixGreen
         )
 
-        // Playlist multipista (4 compases de vista previa)
+        // Pistas MIDI base + Pistas de Audio reales guardadas en Room
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -83,54 +76,36 @@ fun TimelineRemixScreen(modifier: Modifier = Modifier) {
                 .padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            tracks.forEach { track ->
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = track.title,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MatrixWhite
-                        )
-                        Text(
-                            text = track.type,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MatrixGreen
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        track.activeBars.forEachIndexed { barIdx, hasClip ->
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(28.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(if (hasClip) MatrixGreenContainer else MatrixSurfaceElevated)
-                                    .border(
-                                        1.dp,
-                                        if (hasClip) MatrixGreenDark else MatrixBorder,
-                                        RoundedCornerShape(4.dp)
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = if (hasClip) "B${barIdx + 1}" else "-",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (hasClip) MatrixGreen else MatrixTextSecondary
-                                )
-                            }
-                        }
-                    }
+            TimelineStaticRow("Patrón 01 • Batería & Bajo", "RACK")
+            TimelineStaticRow("Melodía • Piano Roll MIDI", "MIDI")
+
+            if (audioTracks.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MatrixSurfaceElevated)
+                        .border(1.dp, MatrixBorder, RoundedCornerShape(6.dp))
+                        .padding(10.dp)
+                ) {
+                    Text(
+                        text = "Sin pistas de audio grabadas aún. Presiona REC en el Piano Roll o barra superior para grabar tu interpretación y guardarla aquí.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MatrixTextSecondary
+                    )
+                }
+            } else {
+                audioTracks.forEach { track ->
+                    SavedAudioTrackRow(
+                        track = track,
+                        onToggleMute = { onToggleTrackMute(track) },
+                        onDelete = { onDeleteTrack(track) }
+                    )
                 }
             }
         }
 
-        // Controles rápidos de deformación para Remix (Fase 5 DSP)
+        // Controles de deformación Remix (se activan en DSP Fase 5)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -211,7 +186,6 @@ fun TimelineRemixScreen(modifier: Modifier = Modifier) {
             }
         }
 
-        // Nota de uso creativo (RFD-001 Sección 3.3)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -225,6 +199,87 @@ fun TimelineRemixScreen(modifier: Modifier = Modifier) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MatrixTextSecondary
             )
+        }
+    }
+}
+
+@Composable
+private fun TimelineStaticRow(title: String, tag: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(34.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(MatrixGreenContainer)
+            .border(1.dp, MatrixGreenDark, RoundedCornerShape(6.dp))
+            .padding(horizontal = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(text = title, style = MaterialTheme.typography.bodySmall, color = MatrixWhite)
+        Text(text = tag, style = MaterialTheme.typography.labelSmall, color = MatrixGreen)
+    }
+}
+
+@Composable
+private fun SavedAudioTrackRow(
+    track: AudioTrackEntity,
+    onToggleMute: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val secText = String.format("%.1fs", track.durationMs / 1000.0)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(6.dp))
+            .background(MatrixSurfaceElevated)
+            .border(1.dp, if (track.muted) MatrixBorder else MatrixGreenDark, RoundedCornerShape(6.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = track.name,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (track.muted) MatrixTextSecondary else MatrixWhite
+            )
+            Text(
+                text = "${track.trackType} • $secText • WAV en proyecto",
+                style = MaterialTheme.typography.labelSmall,
+                color = MatrixGreen
+            )
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(if (track.muted) MatrixAmber.copy(alpha = 0.2f) else MatrixSurface)
+                    .border(1.dp, if (track.muted) MatrixAmber else MatrixBorder, RoundedCornerShape(4.dp))
+                    .clickable(onClick = onToggleMute)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = if (track.muted) "MUTE" else "ON",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (track.muted) MatrixAmber else MatrixGreen
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(MatrixSurface)
+                    .border(1.dp, MatrixDanger, RoundedCornerShape(4.dp))
+                    .clickable(onClick = onDelete)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = "DEL",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MatrixDanger
+                )
+            }
         }
     }
 }

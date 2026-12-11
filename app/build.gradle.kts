@@ -17,7 +17,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 1
-        versionName = "0.1.0-fase1"
+        versionName = "1.0.0"
 
         externalNativeBuild {
             cmake {
@@ -78,6 +78,7 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.oboe)
+    implementation(libs.jump3r)
 
     debugImplementation(libs.androidx.ui.tooling)
 }

@@ -4,6 +4,7 @@ kotlin = "2.1.0"
 ksp = "2.1.0-1.0.29"
 room = "2.6.1"
 coroutines = "1.9.0"
+jump3r = "1.0.5"
 coreKtx = "1.15.0"
 lifecycleRuntimeKtx = "2.8.7"
 activityCompose = "1.10.1"
@@ -29,6 +30,7 @@ androidx-room-ktx = { group = "androidx.room", name = "room-ktx", version.ref = 
 androidx-room-compiler = { group = "androidx.room", name = "room-compiler", version.ref = "room" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 oboe = { group = "com.google.oboe", name = "oboe", version.ref = "oboe" }
+jump3r = { group = "de.sciss", name = "jump3r", version.ref = "jump3r" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

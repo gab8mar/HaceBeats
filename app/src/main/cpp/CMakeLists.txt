@@ -13,6 +13,7 @@ add_library(
     OboeAudioEngine.cpp
     VoicePool.cpp
     Sf2Loader.cpp
+    AudioTrackPlayer.cpp
 )
 
 find_library(log-lib log)

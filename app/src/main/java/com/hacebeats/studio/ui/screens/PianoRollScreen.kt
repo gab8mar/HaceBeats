@@ -14,27 +14,28 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
-import com.hacebeats.studio.audio.NativeAudioBridge
+import com.hacebeats.studio.data.db.MidiNoteEntity
 import com.hacebeats.studio.ui.theme.MatrixBlack
 import com.hacebeats.studio.ui.theme.MatrixBorder
+import com.hacebeats.studio.ui.theme.MatrixDanger
 import com.hacebeats.studio.ui.theme.MatrixGreen
 import com.hacebeats.studio.ui.theme.MatrixGreenContainer
 import com.hacebeats.studio.ui.theme.MatrixGreenDark
@@ -42,8 +43,6 @@ import com.hacebeats.studio.ui.theme.MatrixSurface
 import com.hacebeats.studio.ui.theme.MatrixSurfaceElevated
 import com.hacebeats.studio.ui.theme.MatrixTextSecondary
 import com.hacebeats.studio.ui.theme.MatrixWhite
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 private data class PianoKeyDef(
     val note: String,
@@ -78,21 +77,22 @@ private val PianoOctaveKeys = listOf(
 )
 
 @Composable
-fun PianoRollScreen(modifier: Modifier = Modifier) {
+fun PianoRollScreen(
+    midiNotes: List<MidiNoteEntity>,
+    stepCount: Int,
+    selectedProgram: Int,
+    currentStep: Int,
+    isRecordingPiano: Boolean,
+    onSelectProgram: (Int) -> Unit,
+    onToggleRecord: () -> Unit,
+    onToggleNote: (Int, Int) -> Unit,
+    onPianoKeyDown: (Int) -> Unit,
+    onPianoKeyUp: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
     var scaleGuideEnabled by remember { mutableStateOf(true) }
-    var selectedProgram by remember { mutableIntStateOf(0) }
-    val scope = rememberCoroutineScope()
-    var activeNotes by remember {
-        mutableStateOf(
-            setOf(
-                Pair("C4", 0),
-                Pair("D#4", 2),
-                Pair("G4", 4),
-                Pair("C5", 6),
-                Pair("A#4", 8),
-                Pair("G4", 10)
-            )
-        )
+    val activeSet = remember(midiNotes) {
+        midiNotes.map { Pair(it.midiNote, it.startStep) }.toSet()
     }
 
     Column(
@@ -100,43 +100,73 @@ fun PianoRollScreen(modifier: Modifier = Modifier) {
             .fillMaxSize()
             .background(MatrixBlack)
             .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        // Cabecera + Botón dedicado RECORD PIANO
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "PIANO ROLL // SÍNTESIS MIDI",
+                    text = "PIANO ROLL // GRABACIÓN EN VIVO",
                     style = MaterialTheme.typography.labelLarge,
                     color = MatrixGreen
                 )
                 Text(
-                    text = "Toca el teclado izquierdo para sonar en vivo",
+                    text = if (isRecordingPiano) {
+                        "GRABANDO: Toca teclas para anotar y guardar pista"
+                    } else {
+                        "Presiona REC y toca el teclado para grabar pista"
+                    },
                     style = MaterialTheme.typography.bodySmall,
-                    color = MatrixTextSecondary
+                    color = if (isRecordingPiano) MatrixDanger else MatrixTextSecondary
                 )
             }
 
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(if (scaleGuideEnabled) MatrixGreenContainer else MatrixSurface)
-                    .border(
-                        1.dp,
-                        if (scaleGuideEnabled) MatrixGreen else MatrixBorder,
-                        RoundedCornerShape(6.dp)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (isRecordingPiano) MatrixDanger else MatrixSurface)
+                        .border(1.dp, MatrixDanger, RoundedCornerShape(6.dp))
+                        .clickable(onClick = onToggleRecord)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (isRecordingPiano) MatrixWhite else MatrixDanger)
                     )
-                    .clickable { scaleGuideEnabled = !scaleGuideEnabled }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-            ) {
-                Text(
-                    text = if (scaleGuideEnabled) "ESCALA ON" else "ESCALA OFF",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (scaleGuideEnabled) MatrixGreen else MatrixTextSecondary
-                )
+                    Text(
+                        text = if (isRecordingPiano) "GUARDAR PISTA" else "REC PIANO",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isRecordingPiano) MatrixWhite else MatrixDanger
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (scaleGuideEnabled) MatrixGreenContainer else MatrixSurface)
+                        .border(
+                            1.dp,
+                            if (scaleGuideEnabled) MatrixGreen else MatrixBorder,
+                            RoundedCornerShape(6.dp)
+                        )
+                        .clickable { scaleGuideEnabled = !scaleGuideEnabled }
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = if (scaleGuideEnabled) "ESC ON" else "ESC OFF",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (scaleGuideEnabled) MatrixGreen else MatrixTextSecondary
+                    )
+                }
             }
         }
 
@@ -158,7 +188,7 @@ fun PianoRollScreen(modifier: Modifier = Modifier) {
                             if (selected) MatrixGreen else MatrixBorder,
                             RoundedCornerShape(6.dp)
                         )
-                        .clickable { selectedProgram = prog.programId }
+                        .clickable { onSelectProgram(prog.programId) }
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     Text(
@@ -170,13 +200,13 @@ fun PianoRollScreen(modifier: Modifier = Modifier) {
             }
         }
 
-        // Rejilla Piano Roll vertical con teclado MIDI táctil a la izquierda
+        // Rejilla Piano Roll vertical con teclado táctil y playhead sincronizado
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(RoundedCornerShape(8.dp))
                 .background(MatrixSurface)
-                .border(1.dp, MatrixBorder, RoundedCornerShape(8.dp))
+                .border(1.dp, if (isRecordingPiano) MatrixDanger else MatrixBorder, RoundedCornerShape(8.dp))
                 .verticalScroll(rememberScrollState())
         ) {
             val horizontalScroll = rememberScrollState()
@@ -189,7 +219,8 @@ fun PianoRollScreen(modifier: Modifier = Modifier) {
                 ) {
                     LivePianoKey(
                         keyDef = keyDef,
-                        selectedProgram = selectedProgram
+                        onDown = { onPianoKeyDown(keyDef.midiNote) },
+                        onUp = { onPianoKeyUp(keyDef.midiNote) }
                     )
 
                     Row(
@@ -197,15 +228,23 @@ fun PianoRollScreen(modifier: Modifier = Modifier) {
                             .fillMaxWidth()
                             .horizontalScroll(horizontalScroll)
                     ) {
-                        for (col in 0 until 16) {
-                            val coord = Pair(keyDef.note, col)
-                            val isSelected = activeNotes.contains(coord)
+                        for (col in 0 until stepCount) {
+                            val isSelected = activeSet.contains(Pair(keyDef.midiNote, col))
+                            val isPlayhead = col == currentStep
                             val cellBg = when {
+                                isSelected && isPlayhead -> MatrixWhite
                                 isSelected -> MatrixGreen
+                                isPlayhead -> MatrixGreenContainer
                                 scaleGuideEnabled && keyDef.inMinorScale -> MatrixSurfaceElevated
                                 else -> MatrixBlack
                             }
-                            val cellBorder = if (col % 4 == 0) MatrixGreenDark else MatrixBorder
+                            val cellBorder = if (isPlayhead) {
+                                MatrixGreen
+                            } else if (col % 4 == 0) {
+                                MatrixGreenDark
+                            } else {
+                                MatrixBorder
+                            }
 
                             Box(
                                 modifier = Modifier
@@ -213,18 +252,7 @@ fun PianoRollScreen(modifier: Modifier = Modifier) {
                                     .height(34.dp)
                                     .background(cellBg)
                                     .border(0.5.dp, cellBorder)
-                                    .clickable {
-                                        if (isSelected) {
-                                            activeNotes = activeNotes - coord
-                                        } else {
-                                            activeNotes = activeNotes + coord
-                                            NativeAudioBridge.noteOn(keyDef.midiNote, 0.8f, selectedProgram)
-                                            scope.launch {
-                                                delay(180L)
-                                                NativeAudioBridge.noteOff(keyDef.midiNote)
-                                            }
-                                        }
-                                    }
+                                    .clickable { onToggleNote(keyDef.midiNote, col) }
                             )
                         }
                     }
@@ -237,7 +265,8 @@ fun PianoRollScreen(modifier: Modifier = Modifier) {
 @Composable
 private fun LivePianoKey(
     keyDef: PianoKeyDef,
-    selectedProgram: Int
+    onDown: () -> Unit,
+    onUp: () -> Unit
 ) {
     var pressed by remember { mutableStateOf(false) }
 
@@ -258,15 +287,15 @@ private fun LivePianoKey(
             .height(34.dp)
             .background(bgColor)
             .border(0.5.dp, MatrixBorder)
-            .pointerInput(keyDef.midiNote, selectedProgram) {
+            .pointerInput(keyDef.midiNote) {
                 awaitPointerEventScope {
                     while (true) {
                         awaitFirstDown(requireUnconsumed = false)
                         pressed = true
-                        NativeAudioBridge.noteOn(keyDef.midiNote, 0.9f, selectedProgram)
+                        onDown()
                         waitForUpOrCancellation()
                         pressed = false
-                        NativeAudioBridge.noteOff(keyDef.midiNote)
+                        onUp()
                     }
                 }
             },

@@ -24,11 +24,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.hacebeats.studio.audio.NativeAudioBridge
+import com.hacebeats.studio.data.db.ChannelEntity
 import com.hacebeats.studio.ui.theme.MatrixAmber
 import com.hacebeats.studio.ui.theme.MatrixBlack
 import com.hacebeats.studio.ui.theme.MatrixBorder
@@ -47,8 +45,7 @@ import com.hacebeats.studio.ui.theme.MatrixSurface
 import com.hacebeats.studio.ui.theme.MatrixSurfaceElevated
 import com.hacebeats.studio.ui.theme.MatrixTextSecondary
 import com.hacebeats.studio.ui.theme.MatrixWhite
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 private data class DrumPadDef(val id: Int, val label: String, val shortCode: String)
 
@@ -59,29 +56,20 @@ private val DrumPads = listOf(
     DrumPadDef(3, "CLAP", "PAD 4")
 )
 
-private data class ChannelUiState(
-    val name: String,
-    val tag: String,
-    val drumId: Int?,
-    val previewMidiNote: Int?,
-    val steps: MutableList<Boolean>,
-    var muted: Boolean = false,
-    var solo: Boolean = false
-)
-
 @Composable
-fun SequencerScreen(modifier: Modifier = Modifier) {
-    var stepCount by remember { mutableIntStateOf(16) }
-    val scope = rememberCoroutineScope()
-    val channels = remember {
-        mutableStateListOf(
-            ChannelUiState("Kick 808", "DRM", drumId = 0, previewMidiNote = null, steps = MutableList(32) { it % 4 == 0 }),
-            ChannelUiState("Snare", "DRM", drumId = 1, previewMidiNote = null, steps = MutableList(32) { it % 8 == 4 }),
-            ChannelUiState("Hi-Hat", "DRM", drumId = 2, previewMidiNote = null, steps = MutableList(32) { it % 2 == 0 }),
-            ChannelUiState("Bass Sub", "SYN", drumId = null, previewMidiNote = 48, steps = MutableList(32) { it == 0 || it == 6 || it == 10 })
-        )
-    }
-
+fun SequencerScreen(
+    channels: List<ChannelEntity>,
+    stepCount: Int,
+    swing: Float,
+    currentStep: Int,
+    onStepCountChange: (Int) -> Unit,
+    onSwingChange: (Float) -> Unit,
+    onToggleStep: (ChannelEntity, Int) -> Unit,
+    onToggleMute: (ChannelEntity) -> Unit,
+    onToggleSolo: (ChannelEntity) -> Unit,
+    onPreviewChannel: (ChannelEntity) -> Unit,
+    modifier: Modifier = Modifier
+) {
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -90,7 +78,6 @@ fun SequencerScreen(modifier: Modifier = Modifier) {
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Pads táctiles en tiempo real (Oboe C++17)
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
                 text = "PADS TÁCTILES EN VIVO (OBOE LOW-LATENCY)",
@@ -110,7 +97,7 @@ fun SequencerScreen(modifier: Modifier = Modifier) {
             }
         }
 
-        // Cabecera de patrón y selector 16/32 steps
+        // Cabecera de patrón, swing y selector 16/32 pasos
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -123,13 +110,30 @@ fun SequencerScreen(modifier: Modifier = Modifier) {
                     color = MatrixGreen
                 )
                 Text(
-                    text = "Toca el canal para preescuchar o arma los pasos",
+                    text = "Swing: ${(swing * 100).roundToInt()}% • Guardado automático Room",
                     style = MaterialTheme.typography.bodySmall,
                     color = MatrixTextSecondary
                 )
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MatrixSurface)
+                        .border(1.dp, MatrixBorder, RoundedCornerShape(6.dp))
+                        .clickable {
+                            val next = if (swing >= 0.45f) 0.0f else swing + 0.15f
+                            onSwingChange(next)
+                        }
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = "SWG",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (swing > 0f) MatrixGreen else MatrixTextSecondary
+                    )
+                }
                 listOf(16, 32).forEach { count ->
                     val selected = stepCount == count
                     Box(
@@ -141,7 +145,7 @@ fun SequencerScreen(modifier: Modifier = Modifier) {
                                 if (selected) MatrixGreen else MatrixBorder,
                                 RoundedCornerShape(6.dp)
                             )
-                            .clickable { stepCount = count }
+                            .clickable { onStepCountChange(count) }
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
                         Text(
@@ -154,38 +158,15 @@ fun SequencerScreen(modifier: Modifier = Modifier) {
             }
         }
 
-        // Lista de canales
-        channels.forEachIndexed { channelIdx, channel ->
+        channels.forEach { channel ->
             ChannelRackRow(
                 channel = channel,
                 stepCount = stepCount,
-                onPreviewChannel = {
-                    if (channel.drumId != null) {
-                        NativeAudioBridge.triggerDrum(channel.drumId, 0.95f)
-                    } else if (channel.previewMidiNote != null) {
-                        val note = channel.previewMidiNote
-                        NativeAudioBridge.noteOn(note, 0.85f, program = 1)
-                        scope.launch {
-                            delay(220L)
-                            NativeAudioBridge.noteOff(note)
-                        }
-                    }
-                },
-                onToggleStep = { stepIdx ->
-                    val updated = channel.steps.toMutableList()
-                    val enabling = !updated[stepIdx]
-                    updated[stepIdx] = enabling
-                    channels[channelIdx] = channel.copy(steps = updated)
-                    if (enabling && channel.drumId != null) {
-                        NativeAudioBridge.triggerDrum(channel.drumId, 0.7f)
-                    }
-                },
-                onToggleMute = {
-                    channels[channelIdx] = channel.copy(muted = !channel.muted)
-                },
-                onToggleSolo = {
-                    channels[channelIdx] = channel.copy(solo = !channel.solo)
-                }
+                currentStep = currentStep,
+                onPreviewChannel = { onPreviewChannel(channel) },
+                onToggleStep = { stepIdx -> onToggleStep(channel, stepIdx) },
+                onToggleMute = { onToggleMute(channel) },
+                onToggleSolo = { onToggleSolo(channel) }
             )
         }
     }
@@ -200,7 +181,7 @@ private fun LiveDrumPad(
 
     Box(
         modifier = modifier
-            .height(62.dp)
+            .height(60.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(if (pressed) MatrixGreen else MatrixSurface)
             .border(1.5.dp, if (pressed) MatrixWhite else MatrixGreenDark, RoundedCornerShape(8.dp))
@@ -234,8 +215,9 @@ private fun LiveDrumPad(
 
 @Composable
 private fun ChannelRackRow(
-    channel: ChannelUiState,
+    channel: ChannelEntity,
     stepCount: Int,
+    currentStep: Int,
     onPreviewChannel: () -> Unit,
     onToggleStep: (Int) -> Unit,
     onToggleMute: () -> Unit,
@@ -299,7 +281,6 @@ private fun ChannelRackRow(
             }
         }
 
-        // Rejilla de pasos por grupos de 4 (estilo FL Studio)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -307,15 +288,23 @@ private fun ChannelRackRow(
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             for (step in 0 until stepCount) {
-                val active = channel.steps[step]
+                val active = step < channel.stepsMask.length && channel.stepsMask[step] == '1'
+                val isPlayhead = step == currentStep
                 val isGroupStart = step % 4 == 0
                 val groupTint = (step / 4) % 2 == 0
                 val bgColor = when {
+                    isPlayhead && active -> MatrixWhite
+                    isPlayhead -> MatrixGreenContainer
                     active -> MatrixGreen
                     groupTint -> MatrixSurfaceElevated
                     else -> MatrixBlack
                 }
-                val borderColor = if (active) MatrixWhite else if (isGroupStart) MatrixGreenDark else MatrixBorder
+                val borderColor = when {
+                    isPlayhead -> MatrixWhite
+                    active -> MatrixWhite
+                    isGroupStart -> MatrixGreenDark
+                    else -> MatrixBorder
+                }
 
                 Box(
                     modifier = Modifier
@@ -329,7 +318,7 @@ private fun ChannelRackRow(
                     Text(
                         text = "${step + 1}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (active) MatrixBlack else MatrixTextSecondary,
+                        color = if (active || isPlayhead) MatrixBlack else MatrixTextSecondary,
                         modifier = Modifier.padding(bottom = 2.dp)
                     )
                 }

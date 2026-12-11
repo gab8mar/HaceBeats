@@ -1,6 +1,11 @@
 #include "OboeAudioEngine.h"
+#include "WavIo.h"
 
 #include <android/log.h>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <fstream>
 #include <sstream>
 
 namespace hacebeats {
@@ -10,6 +15,7 @@ constexpr const char* kTag = "HaceBeatsOboe";
 }
 
 OboeAudioEngine::~OboeAudioEngine() {
+    stopOutputRecording();
     stop();
 }
 
@@ -65,8 +71,10 @@ bool OboeAudioEngine::start() {
 }
 
 void OboeAudioEngine::stop() {
+    stopOutputRecording();
     std::lock_guard<std::mutex> lock(streamMutex_);
     running_.store(false, std::memory_order_release);
+    trackPlayer_.setPlaying(false, true);
     if (stream_) {
         stream_->stop();
         stream_->close();
@@ -138,6 +146,121 @@ bool OboeAudioEngine::loadSoundFont(const std::string& filePath) {
     return true;
 }
 
+bool OboeAudioEngine::loadAudioTrack(
+    int32_t trackId,
+    const std::string& filePath,
+    float volume,
+    bool muted) {
+    const int sr = sampleRate_.load(std::memory_order_relaxed);
+    return trackPlayer_.loadOrUpdateTrack(trackId, filePath, volume, muted, sr);
+}
+
+void OboeAudioEngine::removeAudioTrack(int32_t trackId) {
+    trackPlayer_.removeTrack(trackId);
+}
+
+void OboeAudioEngine::clearAudioTracks() {
+    trackPlayer_.clearAllTracks();
+}
+
+void OboeAudioEngine::setTracksPlaying(bool playing, bool resetPosition) noexcept {
+    trackPlayer_.setPlaying(playing, resetPosition);
+}
+
+bool OboeAudioEngine::startOutputRecording(const std::string& wavFilePath) {
+    stopOutputRecording();
+    std::lock_guard<std::mutex> lock(recMutex_);
+
+    recWriteIdx_.store(0, std::memory_order_relaxed);
+    recReadIdx_.store(0, std::memory_order_relaxed);
+    recordedFrames_.store(0, std::memory_order_relaxed);
+    isRecordingOutput_.store(true, std::memory_order_release);
+
+    const int sr = std::max(8000, sampleRate_.load(std::memory_order_relaxed));
+    recThread_ = std::thread(&OboeAudioEngine::recordingWriterLoop, this, wavFilePath, sr);
+    return true;
+}
+
+int64_t OboeAudioEngine::stopOutputRecording() {
+    std::lock_guard<std::mutex> lock(recMutex_);
+    isRecordingOutput_.store(false, std::memory_order_release);
+    if (recThread_.joinable()) {
+        recThread_.join();
+    }
+    const int64_t sr = std::max(8000, sampleRate_.load(std::memory_order_relaxed));
+    const int64_t frames = recordedFrames_.load(std::memory_order_relaxed);
+    return (frames * 1000LL) / sr;
+}
+
+void OboeAudioEngine::pushRecordingSamples(const float* stereoSamples, int numFrames) noexcept {
+    const std::size_t sampleCount = static_cast<std::size_t>(numFrames) * 2u;
+    std::size_t w = recWriteIdx_.load(std::memory_order_relaxed);
+    const std::size_t r = recReadIdx_.load(std::memory_order_acquire);
+
+    for (std::size_t i = 0; i < sampleCount; ++i) {
+        const std::size_t nextW = (w + 1) & (kRecRingSize - 1);
+        if (nextW == r) {
+            break;
+        }
+        recRingBuffer_[w] = stereoSamples[i];
+        w = nextW;
+    }
+    recWriteIdx_.store(w, std::memory_order_release);
+}
+
+void OboeAudioEngine::recordingWriterLoop(std::string filePath, int sampleRate) {
+    std::ofstream out(filePath, std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) {
+        isRecordingOutput_.store(false, std::memory_order_release);
+        return;
+    }
+
+    uint8_t header[44]{};
+    buildWavHeader(header, 0u, 2, sampleRate);
+    out.write(reinterpret_cast<const char*>(header), 44);
+
+    std::vector<int16_t> chunk;
+    chunk.reserve(4096);
+    int64_t totalFrames = 0;
+
+    auto drainRing = [&]() {
+        chunk.clear();
+        std::size_t r = recReadIdx_.load(std::memory_order_relaxed);
+        const std::size_t w = recWriteIdx_.load(std::memory_order_acquire);
+        while (r != w && chunk.size() < 4096) {
+            const float s = std::clamp(recRingBuffer_[r], -1.0f, 1.0f);
+            chunk.push_back(static_cast<int16_t>(s * 32767.0f));
+            r = (r + 1) & (kRecRingSize - 1);
+        }
+        recReadIdx_.store(r, std::memory_order_release);
+
+        if (!chunk.empty()) {
+            // Alinear siempre a frames estéreo completos
+            if ((chunk.size() & 1u) != 0u) {
+                chunk.pop_back();
+            }
+            out.write(reinterpret_cast<const char*>(chunk.data()),
+                      static_cast<std::streamsize>(chunk.size() * sizeof(int16_t)));
+            totalFrames += static_cast<int64_t>(chunk.size() / 2u);
+        }
+    };
+
+    while (isRecordingOutput_.load(std::memory_order_acquire)) {
+        drainRing();
+        std::this_thread::sleep_for(std::chrono::milliseconds(8));
+    }
+    drainRing();
+
+    const uint32_t dataBytes = static_cast<uint32_t>(totalFrames * 2LL * sizeof(int16_t));
+    buildWavHeader(header, dataBytes, 2, sampleRate);
+    out.seekp(0, std::ios::beg);
+    out.write(reinterpret_cast<const char*>(header), 44);
+    out.flush();
+    out.close();
+
+    recordedFrames_.store(totalFrames, std::memory_order_relaxed);
+}
+
 int OboeAudioEngine::getActiveVoices() const noexcept {
     return voicePool_.getActiveVoices();
 }
@@ -189,7 +312,23 @@ oboe::DataCallbackResult OboeAudioEngine::onAudioReady(
     auto* out = static_cast<float*>(audioData);
     const int sr = sampleRate_.load(std::memory_order_relaxed);
     const Sf2Bank* sf2 = activeSf2_.load(std::memory_order_acquire);
-    voicePool_.renderStereo(out, numFrames, sr, sf2);
+
+    const bool recording = isRecordingOutput_.load(std::memory_order_acquire);
+    float* tapPtr = (recording && numFrames <= kMaxTapFrames) ? pianoTapBuffer_.data() : nullptr;
+
+    voicePool_.renderStereo(out, numFrames, sr, sf2, tapPtr);
+    if (tapPtr != nullptr) {
+        pushRecordingSamples(tapPtr, numFrames);
+    }
+
+    trackPlayer_.renderMixed(out, numFrames);
+
+    // Soft-clipping estéreo maestro
+    const int totalSamples = numFrames * 2;
+    for (int s = 0; s < totalSamples; ++s) {
+        out[s] = std::tanh(out[s]);
+    }
+
     return oboe::DataCallbackResult::Continue;
 }
 

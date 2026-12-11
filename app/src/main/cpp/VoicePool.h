@@ -27,7 +27,12 @@ public:
     void setMasterGain(float gain) noexcept;
     void setMaxPolyphony(int maxVoices) noexcept;
 
-    void renderStereo(float* output, int numFrames, int sampleRate, const Sf2Bank* sf2Bank) noexcept;
+    void renderStereo(
+        float* output,
+        int numFrames,
+        int sampleRate,
+        const Sf2Bank* sf2Bank,
+        float* instrumentTap = nullptr) noexcept;
     int getActiveVoices() const noexcept;
 
 private:

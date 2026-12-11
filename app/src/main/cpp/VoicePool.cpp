@@ -302,8 +302,16 @@ float VoicePool::renderInstrumentSample(Voice& v, float dt, const Sf2Bank* sf2Ba
     return osc * v.envLevel * v.velocity;
 }
 
-void VoicePool::renderStereo(float* output, int numFrames, int sampleRate, const Sf2Bank* sf2Bank) noexcept {
+void VoicePool::renderStereo(
+    float* output,
+    int numFrames,
+    int sampleRate,
+    const Sf2Bank* sf2Bank,
+    float* instrumentTap) noexcept {
     std::memset(output, 0, static_cast<std::size_t>(numFrames) * 2u * sizeof(float));
+    if (instrumentTap != nullptr) {
+        std::memset(instrumentTap, 0, static_cast<std::size_t>(numFrames) * 2u * sizeof(float));
+    }
     const float dt = 1.0f / static_cast<float>(std::max(8000, sampleRate));
 
     int activeCount = 0;
@@ -314,6 +322,7 @@ void VoicePool::renderStereo(float* output, int numFrames, int sampleRate, const
         }
         ++activeCount;
 
+        const bool isInstrument = (v.kind == VoiceKind::Instrument);
         const float gainL = (1.0f - v.pan) * 1.414f * masterGain_;
         const float gainR = v.pan * 1.414f * masterGain_;
 
@@ -321,19 +330,19 @@ void VoicePool::renderStereo(float* output, int numFrames, int sampleRate, const
             if (v.kind == VoiceKind::Inactive) {
                 break;
             }
-            const float sample = (v.kind == VoiceKind::Drum)
-                                     ? renderDrumSample(v, dt)
-                                     : renderInstrumentSample(v, dt, sf2Bank);
+            const float sample = isInstrument
+                                     ? renderInstrumentSample(v, dt, sf2Bank)
+                                     : renderDrumSample(v, dt);
 
-            output[f * 2] += sample * gainL;
-            output[f * 2 + 1] += sample * gainR;
+            const float sL = sample * gainL;
+            const float sR = sample * gainR;
+            output[f * 2] += sL;
+            output[f * 2 + 1] += sR;
+            if (isInstrument && instrumentTap != nullptr) {
+                instrumentTap[f * 2] += sL;
+                instrumentTap[f * 2 + 1] += sR;
+            }
         }
-    }
-
-    // Soft-clipping estéreo maestro para proteger altavoces en mezclas densas
-    const int totalSamples = numFrames * 2;
-    for (int s = 0; s < totalSamples; ++s) {
-        output[s] = std::tanh(output[s]);
     }
 
     activeVoices_.store(activeCount, std::memory_order_relaxed);

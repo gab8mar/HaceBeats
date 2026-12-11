@@ -1,0 +1,411 @@
+package com.hacebeats.studio.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.hacebeats.studio.audio.NativeAudioBridge
+import com.hacebeats.studio.data.ProjectRepository
+import com.hacebeats.studio.data.db.AudioTrackEntity
+import com.hacebeats.studio.data.db.ChannelEntity
+import com.hacebeats.studio.data.db.HaceBeatsDatabase
+import com.hacebeats.studio.data.db.MidiNoteEntity
+import com.hacebeats.studio.data.db.ProjectEntity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+data class StudioUiState(
+    val project: ProjectEntity = ProjectEntity(),
+    val channels: List<ChannelEntity> = emptyList(),
+    val midiNotes: List<MidiNoteEntity> = emptyList(),
+    val audioTracks: List<AudioTrackEntity> = emptyList(),
+    val isPlaying: Boolean = false,
+    val currentStep: Int = -1,
+    val isRecordingPiano: Boolean = false,
+    val engineInfo: String = "Inicializando Oboe...",
+    val statusBanner: String? = null
+)
+
+class StudioViewModel(application: Application) : AndroidViewModel(application) {
+    private val db = HaceBeatsDatabase.getInstance(application)
+    private val repository = ProjectRepository(db.projectDao())
+
+    private val _uiState = MutableStateFlow(StudioUiState())
+    val uiState: StateFlow<StudioUiState> = _uiState.asStateFlow()
+
+    private var transportJob: Job? = null
+    private var pendingRecordingFile: File? = null
+    private var activeProjectId: Long = -1L
+
+    init {
+        viewModelScope.launch {
+            val project = repository.getOrCreateDefaultProject()
+            activeProjectId = project.id
+            _uiState.update { it.copy(project = project) }
+
+            launch {
+                repository.observeChannels(project.id).collect { list ->
+                    _uiState.update { it.copy(channels = list) }
+                }
+            }
+            launch {
+                repository.observeMidiNotes(project.id).collect { notes ->
+                    _uiState.update { it.copy(midiNotes = notes) }
+                }
+            }
+            launch {
+                repository.observeAudioTracks(project.id).collect { tracks ->
+                    _uiState.update { it.copy(audioTracks = tracks) }
+                    syncAudioTracksWithNative(tracks)
+                }
+            }
+        }
+    }
+
+    fun onEngineLifecycleStart() {
+        NativeAudioBridge.startEngine()
+        _uiState.update { it.copy(engineInfo = NativeAudioBridge.getEngineInfo()) }
+        syncAudioTracksWithNative(_uiState.value.audioTracks)
+    }
+
+    fun onEngineLifecycleStop() {
+        if (_uiState.value.isRecordingPiano) {
+            stopPianoRecordingInternal()
+        }
+        stopPlayback()
+        NativeAudioBridge.stopEngine()
+        _uiState.update { it.copy(engineInfo = NativeAudioBridge.getEngineInfo()) }
+    }
+
+    fun refreshEngineInfo() {
+        _uiState.update { it.copy(engineInfo = NativeAudioBridge.getEngineInfo()) }
+    }
+
+    fun updateBpm(newBpm: Int) {
+        val clamped = newBpm.coerceIn(60, 200)
+        val updated = _uiState.value.project.copy(bpm = clamped)
+        _uiState.update { it.copy(project = updated) }
+        viewModelScope.launch { repository.updateProject(updated) }
+    }
+
+    fun updateSwing(newSwing: Float) {
+        val clamped = newSwing.coerceIn(0.0f, 0.5f)
+        val updated = _uiState.value.project.copy(swing = clamped)
+        _uiState.update { it.copy(project = updated) }
+        viewModelScope.launch { repository.updateProject(updated) }
+    }
+
+    fun updateStepCount(count: Int) {
+        val valid = if (count == 32) 32 else 16
+        val updated = _uiState.value.project.copy(stepCount = valid)
+        _uiState.update { it.copy(project = updated) }
+        viewModelScope.launch { repository.updateProject(updated) }
+    }
+
+    fun updateSelectedProgram(program: Int) {
+        val updated = _uiState.value.project.copy(selectedProgram = program)
+        _uiState.update { it.copy(project = updated) }
+        viewModelScope.launch { repository.updateProject(updated) }
+    }
+
+    fun toggleChannelStep(channel: ChannelEntity, stepIndex: Int) {
+        if (stepIndex !in 0 until 32) return
+        val chars = channel.stepsMask.padEnd(32, '0').toCharArray()
+        val enabling = chars[stepIndex] != '1'
+        chars[stepIndex] = if (enabling) '1' else '0'
+        val updated = channel.copy(stepsMask = String(chars))
+        viewModelScope.launch { repository.updateChannel(updated) }
+        if (enabling && channel.drumId != null) {
+            NativeAudioBridge.triggerDrum(channel.drumId, channel.volume)
+        }
+    }
+
+    fun toggleChannelMute(channel: ChannelEntity) {
+        viewModelScope.launch { repository.updateChannel(channel.copy(muted = !channel.muted)) }
+    }
+
+    fun toggleChannelSolo(channel: ChannelEntity) {
+        viewModelScope.launch { repository.updateChannel(channel.copy(solo = !channel.solo)) }
+    }
+
+    fun previewChannel(channel: ChannelEntity) {
+        if (channel.drumId != null) {
+            NativeAudioBridge.triggerDrum(channel.drumId, channel.volume)
+        } else if (channel.midiNote != null) {
+            NativeAudioBridge.noteOn(channel.midiNote, channel.volume, program = 1)
+            viewModelScope.launch {
+                delay(200L)
+                NativeAudioBridge.noteOff(channel.midiNote)
+            }
+        }
+    }
+
+    fun toggleMidiGridNote(midiNote: Int, startStep: Int) {
+        val project = _uiState.value.project
+        if (project.id <= 0L) return
+        val currentlyActive = _uiState.value.midiNotes.any {
+            it.midiNote == midiNote && it.startStep == startStep
+        }
+        viewModelScope.launch {
+            repository.toggleMidiNote(
+                projectId = project.id,
+                midiNote = midiNote,
+                startStep = startStep,
+                program = project.selectedProgram,
+                currentlyActive = currentlyActive
+            )
+        }
+        if (!currentlyActive) {
+            NativeAudioBridge.noteOn(midiNote, 0.85f, project.selectedProgram)
+            viewModelScope.launch {
+                delay(180L)
+                NativeAudioBridge.noteOff(midiNote)
+            }
+        }
+    }
+
+    fun onPianoKeyDown(midiNote: Int) {
+        val state = _uiState.value
+        val program = state.project.selectedProgram
+        NativeAudioBridge.noteOn(midiNote, 0.9f, program)
+
+        // Si el botón RECORD está activo, anotamos también la nota en el Piano Roll en tiempo real
+        if (state.isRecordingPiano && state.project.id > 0L) {
+            val step = if (state.currentStep >= 0) state.currentStep else 0
+            val alreadyExists = state.midiNotes.any {
+                it.midiNote == midiNote && it.startStep == step
+            }
+            if (!alreadyExists) {
+                viewModelScope.launch {
+                    repository.insertMidiNotes(
+                        listOf(
+                            MidiNoteEntity(
+                                projectId = state.project.id,
+                                midiNote = midiNote,
+                                startStep = step,
+                                durationSteps = 1,
+                                velocity = 0.9f,
+                                program = program
+                            )
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun onPianoKeyUp(midiNote: Int) {
+        NativeAudioBridge.noteOff(midiNote)
+    }
+
+    fun togglePlay() {
+        if (_uiState.value.isPlaying) {
+            if (_uiState.value.isRecordingPiano) {
+                stopPianoRecordingInternal()
+            }
+            stopPlayback()
+        } else {
+            startPlayback()
+        }
+    }
+
+    fun togglePianoRecord() {
+        if (_uiState.value.isRecordingPiano) {
+            stopPianoRecordingInternal()
+            stopPlayback()
+        } else {
+            startPianoRecording()
+        }
+    }
+
+    private fun startPianoRecording() {
+        if (!NativeAudioBridge.isRunning()) {
+            NativeAudioBridge.startEngine()
+            refreshEngineInfo()
+        }
+        val projectId = _uiState.value.project.id.coerceAtLeast(1L)
+        val projectDir = File(getApplication<Application>().filesDir, "projects/proj_$projectId")
+        projectDir.mkdirs()
+        val wavFile = File(projectDir, "piano_take_${System.currentTimeMillis()}.wav")
+
+        if (NativeAudioBridge.startOutputRecording(wavFile.absolutePath)) {
+            pendingRecordingFile = wavFile
+            _uiState.update {
+                it.copy(
+                    isRecordingPiano = true,
+                    statusBanner = "REC ACTIVO: Toca el piano, se graba en audio y en el Piano Roll"
+                )
+            }
+            if (!_uiState.value.isPlaying) {
+                startPlayback()
+            }
+        } else {
+            _uiState.update {
+                it.copy(statusBanner = "No se pudo iniciar la grabación de piano")
+            }
+        }
+    }
+
+    private fun stopPianoRecordingInternal() {
+        val durationMs = NativeAudioBridge.stopOutputRecording()
+        val file = pendingRecordingFile
+        pendingRecordingFile = null
+        _uiState.update { it.copy(isRecordingPiano = false) }
+
+        if (file != null && file.exists() && file.length() > 44L) {
+            val projectId = _uiState.value.project.id.coerceAtLeast(1L)
+            val takeNumber = _uiState.value.audioTracks.count { it.trackType == "PIANO_REC" } + 1
+            val trackName = "Toma Piano #$takeNumber"
+            viewModelScope.launch {
+                val trackId = repository.addAudioTrack(
+                    AudioTrackEntity(
+                        projectId = projectId,
+                        name = trackName,
+                        trackType = "PIANO_REC",
+                        filePath = file.absolutePath,
+                        durationMs = durationMs.coerceAtLeast(250L)
+                    )
+                )
+                val secText = String.format("%.1f", durationMs / 1000.0)
+                _uiState.update {
+                    it.copy(statusBanner = "Pista '$trackName' guardada en el proyecto (${secText}s) [ID $trackId]")
+                }
+            }
+        } else {
+            file?.delete()
+            _uiState.update {
+                it.copy(statusBanner = "Grabación cancelada (sin audio suficiente)")
+            }
+        }
+    }
+
+    fun toggleTrackMute(track: AudioTrackEntity) {
+        viewModelScope.launch {
+            repository.updateAudioTrack(track.copy(muted = !track.muted))
+        }
+    }
+
+    fun deleteTrack(track: AudioTrackEntity) {
+        viewModelScope.launch {
+            NativeAudioBridge.removeAudioTrack(track.id.toInt())
+            repository.deleteAudioTrack(track.id)
+            withContext(Dispatchers.IO) {
+                runCatching { File(track.filePath).delete() }
+            }
+            _uiState.update { it.copy(statusBanner = "Pista '${track.name}' eliminada") }
+        }
+    }
+
+    fun clearStatusBanner() {
+        _uiState.update { it.copy(statusBanner = null) }
+    }
+
+    private fun startPlayback() {
+        if (!NativeAudioBridge.isRunning()) {
+            NativeAudioBridge.startEngine()
+            refreshEngineInfo()
+        }
+        NativeAudioBridge.setTracksPlaying(playing = true, resetPosition = true)
+        _uiState.update { it.copy(isPlaying = true, currentStep = 0) }
+
+        transportJob?.cancel()
+        transportJob = viewModelScope.launch(Dispatchers.Default) {
+            var step = 0
+            while (isActive && _uiState.value.isPlaying) {
+                val snapshot = _uiState.value
+                val stepCount = snapshot.project.stepCount
+                if (step >= stepCount) {
+                    step = 0
+                    NativeAudioBridge.setTracksPlaying(playing = true, resetPosition = true)
+                }
+
+                _uiState.update { it.copy(currentStep = step) }
+                triggerStepEvents(snapshot, step)
+
+                val baseStepMs = 60_000.0 / (snapshot.project.bpm * 4.0)
+                val swingOffset = if (step % 2 == 0) {
+                    1.0 + snapshot.project.swing * 0.45
+                } else {
+                    1.0 - snapshot.project.swing * 0.45
+                }
+                val delayMs = (baseStepMs * swingOffset).toLong().coerceAtLeast(35L)
+                delay(delayMs)
+                step = (step + 1) % stepCount
+            }
+        }
+    }
+
+    private fun stopPlayback() {
+        transportJob?.cancel()
+        transportJob = null
+        NativeAudioBridge.setTracksPlaying(playing = false, resetPosition = true)
+        NativeAudioBridge.allNotesOff()
+        _uiState.update { it.copy(isPlaying = false, currentStep = -1) }
+    }
+
+    private fun triggerStepEvents(snapshot: StudioUiState, step: Int) {
+        val anySolo = snapshot.channels.any { it.solo }
+        snapshot.channels.forEach { ch ->
+            val audible = if (anySolo) ch.solo else !ch.muted
+            val active = step < ch.stepsMask.length && ch.stepsMask[step] == '1'
+            if (audible && active) {
+                if (ch.drumId != null) {
+                    NativeAudioBridge.triggerDrum(ch.drumId, ch.volume)
+                } else if (ch.midiNote != null) {
+                    val note = ch.midiNote
+                    NativeAudioBridge.noteOn(note, ch.volume, program = 1)
+                    viewModelScope.launch(Dispatchers.Default) {
+                        delay(140L)
+                        NativeAudioBridge.noteOff(note)
+                    }
+                }
+            }
+        }
+
+        // Notas del Piano Roll (si no estamos grabando encima en este instante para evitar duplicar toque)
+        val notesAtStep = snapshot.midiNotes.filter { it.startStep == step }
+        notesAtStep.forEach { note ->
+            NativeAudioBridge.noteOn(note.midiNote, note.velocity, note.program)
+            val durMs = ((60_000.0 / (snapshot.project.bpm * 4.0)) * note.durationSteps * 0.85)
+                .toLong()
+                .coerceIn(90L, 1200L)
+            viewModelScope.launch(Dispatchers.Default) {
+                delay(durMs)
+                NativeAudioBridge.noteOff(note.midiNote)
+            }
+        }
+    }
+
+    private fun syncAudioTracksWithNative(tracks: List<AudioTrackEntity>) {
+        viewModelScope.launch(Dispatchers.IO) {
+            tracks.forEach { t ->
+                val f = File(t.filePath)
+                if (f.exists()) {
+                    NativeAudioBridge.loadAudioTrack(
+                        trackId = t.id.toInt(),
+                        filePath = t.filePath,
+                        volume = t.volume,
+                        muted = t.muted
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        transportJob?.cancel()
+        if (_uiState.value.isRecordingPiano) {
+            NativeAudioBridge.stopOutputRecording()
+        }
+        NativeAudioBridge.stopEngine()
+    }
+}

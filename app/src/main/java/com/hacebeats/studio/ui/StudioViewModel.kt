@@ -5,7 +5,12 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.hacebeats.studio.audio.AudioFileDecoder
+import com.hacebeats.studio.audio.DevicePerformanceOptimizer
+import com.hacebeats.studio.audio.DevicePerformanceProfile
+import com.hacebeats.studio.audio.LameMp3Encoder
 import com.hacebeats.studio.audio.NativeAudioBridge
+import com.hacebeats.studio.audio.OfflineMixRenderer
+import com.hacebeats.studio.audio.ShareHelper
 import com.hacebeats.studio.audio.VocalRecorder
 import com.hacebeats.studio.data.CloudCatalogRepository
 import com.hacebeats.studio.data.ProjectRepository
@@ -50,6 +55,10 @@ data class StudioUiState(
     val dspParams: DspUiParams = DspUiParams(),
     val cloudPacks: List<CloudPackEntity> = emptyList(),
     val lastImportedRawPath: String? = null,
+    val performanceProfile: DevicePerformanceProfile = DevicePerformanceProfile(0L, false, 32, "Detectando..."),
+    val isExporting: Boolean = false,
+    val exportStatus: String = "Listo para renderizar offline a MP3 (LAME)",
+    val lastExportedPath: String? = null,
     val engineInfo: String = "Inicializando Oboe...",
     val statusBanner: String? = null
 )
@@ -68,6 +77,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private var activeProjectId: Long = -1L
 
     init {
+        val perfProfile = DevicePerformanceOptimizer.detectAndApply(application)
+        _uiState.update { it.copy(performanceProfile = perfProfile) }
+
         viewModelScope.launch {
             val project = repository.getOrCreateDefaultProject()
             activeProjectId = project.id
@@ -102,6 +114,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun onEngineLifecycleStart() {
         NativeAudioBridge.startEngine()
+        NativeAudioBridge.setMaxPolyphony(_uiState.value.performanceProfile.maxPolyphony)
         _uiState.update { it.copy(engineInfo = NativeAudioBridge.getEngineInfo()) }
         syncAudioTracksWithNative(_uiState.value.audioTracks)
     }
@@ -597,6 +610,55 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             } else {
                 dest.delete()
                 _uiState.update { it.copy(statusBanner = "Archivo .sf2 inválido o no soportado") }
+            }
+        }
+    }
+
+    fun exportAndShareMp3(bitrateKbps: Int, preferWhatsApp: Boolean) {
+        if (_uiState.value.isExporting) return
+        val snapshot = _uiState.value
+        _uiState.update {
+            it.copy(
+                isExporting = true,
+                exportStatus = "Renderizando mezcla offline y codificando MP3 ($bitrateKbps kbps)..."
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val pcm = OfflineMixRenderer.renderProject(
+                project = snapshot.project,
+                channels = snapshot.channels,
+                midiNotes = snapshot.midiNotes,
+                audioTracks = snapshot.audioTracks
+            )
+            val result = LameMp3Encoder.encodeAndSave(
+                context = getApplication(),
+                pcm = pcm,
+                bitrateKbps = bitrateKbps,
+                projectName = snapshot.project.name
+            )
+            withContext(Dispatchers.Main) {
+                result.onSuccess { res ->
+                    val shareMsg = ShareHelper.shareMp3(
+                        context = getApplication(),
+                        mp3File = res.shareFile,
+                        preferWhatsApp = preferWhatsApp
+                    )
+                    _uiState.update {
+                        it.copy(
+                            isExporting = false,
+                            lastExportedPath = res.publicDisplayPath,
+                            exportStatus = "Exportado (${String.format("%.1f", res.durationSec)}s @ ${res.bitrateKbps} kbps) • $shareMsg",
+                            statusBanner = "MP3 guardado en ${res.publicDisplayPath}"
+                        )
+                    }
+                }.onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isExporting = false,
+                            exportStatus = "Error al exportar MP3: ${err.message}"
+                        )
+                    }
+                }
             }
         }
     }

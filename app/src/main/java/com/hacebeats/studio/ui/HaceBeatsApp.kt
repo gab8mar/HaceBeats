@@ -168,12 +168,19 @@ fun HaceBeatsApp(studioViewModel: StudioViewModel = viewModel()) {
                     onConvertVocalToMidi = studioViewModel::convertLastVocalToMidi,
                     onRenderSynthVoice = studioViewModel::renderSynthVoiceFromLastVocal,
                     onUpdateDspParams = studioViewModel::updateDspParams,
+                    onImportAudioForRemix = studioViewModel::importLocalAudioForRemix,
+                    onApplyRemixTransform = studioViewModel::applyRemixTransform,
                     onToggleTrackMute = studioViewModel::toggleTrackMute,
                     onDeleteTrack = studioViewModel::deleteTrack
                 )
             }
             composable(HaceBeatsDestination.CLOUD_SOUNDS.route) {
-                CloudSoundsScreen()
+                CloudSoundsScreen(
+                    packs = uiState.cloudPacks,
+                    onSyncCatalog = studioViewModel::syncCloudCatalog,
+                    onToggleDownload = studioViewModel::toggleCloudPackDownload,
+                    onImportLocalSf2 = studioViewModel::loadSoundFontFromUri
+                )
             }
             composable(HaceBeatsDestination.EXPORT.route) {
                 ExportScreen()

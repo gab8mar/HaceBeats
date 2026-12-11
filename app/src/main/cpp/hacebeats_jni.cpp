@@ -1,4 +1,5 @@
 #include "OboeAudioEngine.h"
+#include "RemixProcessor.h"
 #include "SynthVoiceProcessor.h"
 #include "YinPitchDetector.h"
 
@@ -260,6 +261,42 @@ Java_com_hacebeats_studio_audio_NativeAudioBridge_nativeRenderSynthVoice(
     env->ReleaseStringUTFChars(outputWavPath, outRaw);
 
     return hacebeats::SynthVoiceProcessor::renderSynthVoiceFromWav(inPath, outPath)
+               ? JNI_TRUE
+               : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_hacebeats_studio_audio_NativeAudioBridge_nativeProcessRemixTrack(
+        JNIEnv* env,
+        jobject /* this */,
+        jstring inputWavPath,
+        jstring outputWavPath,
+        jfloat tempoScale,
+        jint pitchSemitones,
+        jfloat chopStart,
+        jfloat chopEnd,
+        jboolean reverse) {
+    if (inputWavPath == nullptr || outputWavPath == nullptr) return JNI_FALSE;
+    const char* inRaw = env->GetStringUTFChars(inputWavPath, nullptr);
+    const char* outRaw = env->GetStringUTFChars(outputWavPath, nullptr);
+    if (inRaw == nullptr || outRaw == nullptr) {
+        if (inRaw) env->ReleaseStringUTFChars(inputWavPath, inRaw);
+        if (outRaw) env->ReleaseStringUTFChars(outputWavPath, outRaw);
+        return JNI_FALSE;
+    }
+    const std::string inPath(inRaw);
+    const std::string outPath(outRaw);
+    env->ReleaseStringUTFChars(inputWavPath, inRaw);
+    env->ReleaseStringUTFChars(outputWavPath, outRaw);
+
+    return hacebeats::RemixProcessor::processTrack(
+               inPath,
+               outPath,
+               static_cast<float>(tempoScale),
+               static_cast<int>(pitchSemitones),
+               static_cast<float>(chopStart),
+               static_cast<float>(chopEnd),
+               reverse == JNI_TRUE)
                ? JNI_TRUE
                : JNI_FALSE;
 }

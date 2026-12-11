@@ -17,6 +17,7 @@ add_library(
     DspEffects.cpp
     YinPitchDetector.cpp
     SynthVoiceProcessor.cpp
+    RemixProcessor.cpp
 )
 
 find_library(log-lib log)

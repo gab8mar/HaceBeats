@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Carcasa MIDI del teclado -->
+    <path
+        android:fillColor="#0B120E"
+        android:pathData="M24,32 H84 V76 H24 Z"
+        android:strokeWidth="1.5"
+        android:strokeColor="#16A34A" />
+
+    <!-- 5 Teclas blancas del piano MIDI -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M26,34 H36 V74 H26 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M37.5,34 H47.5 V74 H37.5 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M49,34 H59 V74 H49 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M60.5,34 H70.5 V74 H60.5 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M72,34 H82 V74 H72 Z" />
+
+    <!-- Teclas negras sostenidas con acento verde Matrix -->
+    <path
+        android:fillColor="#050806"
+        android:pathData="M33.5,34 H40 V56 H33.5 Z"
+        android:strokeWidth="0.9"
+        android:strokeColor="#16A34A" />
+    <path
+        android:fillColor="#050806"
+        android:pathData="M45,34 H51.5 V56 H45 Z"
+        android:strokeWidth="0.9"
+        android:strokeColor="#16A34A" />
+    <path
+        android:fillColor="#050806"
+        android:pathData="M68,34 H74.5 V56 H68 Z"
+        android:strokeWidth="0.9"
+        android:strokeColor="#16A34A" />
+
+    <!-- Emblema central oscuro con borde verde terminal -->
+    <path
+        android:fillColor="#050806"
+        android:pathData="M54,40 A14,14 0 1,0 54,68 A14,14 0 1,0 54,40 Z"
+        android:strokeWidth="1.8"
+        android:strokeColor="#00E65B" />
+
+    <!-- Simbolo Play centrado -->
+    <path
+        android:fillColor="#00E65B"
+        android:pathData="M49.5,46.5 L62,54 L49.5,61.5 Z" />
+</vector>

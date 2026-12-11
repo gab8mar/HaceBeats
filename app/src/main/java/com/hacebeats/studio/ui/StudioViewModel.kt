@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.hacebeats.studio.audio.NativeAudioBridge
+import com.hacebeats.studio.audio.VocalRecorder
 import com.hacebeats.studio.data.ProjectRepository
 import com.hacebeats.studio.data.db.AudioTrackEntity
 import com.hacebeats.studio.data.db.ChannelEntity
@@ -22,6 +23,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+data class DspUiParams(
+    val eqLowDb: Float = 0f,
+    val eqMidDb: Float = 0f,
+    val eqHighDb: Float = 0f,
+    val reverbMix: Float = 0.08f,
+    val delayMix: Float = 0f,
+    val compAmount: Float = 0.25f,
+    val bitcrushMix: Float = 0f
+)
+
 data class StudioUiState(
     val project: ProjectEntity = ProjectEntity(),
     val channels: List<ChannelEntity> = emptyList(),
@@ -30,6 +41,9 @@ data class StudioUiState(
     val isPlaying: Boolean = false,
     val currentStep: Int = -1,
     val isRecordingPiano: Boolean = false,
+    val isRecordingVocal: Boolean = false,
+    val lastVocalPath: String? = null,
+    val dspParams: DspUiParams = DspUiParams(),
     val engineInfo: String = "Inicializando Oboe...",
     val statusBanner: String? = null
 )
@@ -43,6 +57,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private var transportJob: Job? = null
     private var pendingRecordingFile: File? = null
+    private val vocalRecorder = VocalRecorder()
     private var activeProjectId: Long = -1L
 
     init {
@@ -308,6 +323,141 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(statusBanner = null) }
     }
 
+    fun updateDspParams(updated: DspUiParams) {
+        _uiState.update { it.copy(dspParams = updated) }
+        NativeAudioBridge.setDspParams(
+            eqLowDb = updated.eqLowDb,
+            eqMidDb = updated.eqMidDb,
+            eqHighDb = updated.eqHighDb,
+            reverbMix = updated.reverbMix,
+            delayMix = updated.delayMix,
+            compAmount = updated.compAmount,
+            bitcrushMix = updated.bitcrushMix,
+            bpm = _uiState.value.project.bpm.toFloat()
+        )
+    }
+
+    fun toggleVocalRecording() {
+        if (_uiState.value.isRecordingVocal) {
+            stopVocalRecording()
+        } else {
+            val projectId = _uiState.value.project.id.coerceAtLeast(1L)
+            val dir = File(getApplication<Application>().filesDir, "projects/proj_$projectId")
+            dir.mkdirs()
+            val wavFile = File(dir, "vocal_take_${System.currentTimeMillis()}.wav")
+            if (vocalRecorder.start(wavFile)) {
+                _uiState.update {
+                    it.copy(
+                        isRecordingVocal = true,
+                        statusBanner = "Grabando voz/tarareo desde micrófono..."
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(statusBanner = "Error iniciando micrófono (verifica permiso RECORD_AUDIO)")
+                }
+            }
+        }
+    }
+
+    private fun stopVocalRecording() {
+        val (file, durationMs) = vocalRecorder.stop()
+        _uiState.update { it.copy(isRecordingVocal = false) }
+        if (file != null && file.exists() && file.length() > 44L) {
+            val projectId = _uiState.value.project.id.coerceAtLeast(1L)
+            val takeNum = _uiState.value.audioTracks.count { it.trackType == "VOCAL" } + 1
+            val name = "Toma Vocal #$takeNum"
+            _uiState.update { it.copy(lastVocalPath = file.absolutePath) }
+            viewModelScope.launch {
+                repository.addAudioTrack(
+                    AudioTrackEntity(
+                        projectId = projectId,
+                        name = name,
+                        trackType = "VOCAL",
+                        filePath = file.absolutePath,
+                        durationMs = durationMs.coerceAtLeast(250L)
+                    )
+                )
+                _uiState.update {
+                    it.copy(statusBanner = "'$name' guardada (${String.format("%.1f", durationMs / 1000.0)}s). Puedes pasarla a MIDI o Voz Sintética.")
+                }
+            }
+        } else {
+            file?.delete()
+            _uiState.update { it.copy(statusBanner = "Toma vocal vacía descartada") }
+        }
+    }
+
+    fun convertLastVocalToMidi() {
+        val vocalPath = _uiState.value.lastVocalPath
+            ?: _uiState.value.audioTracks.firstOrNull { it.trackType == "VOCAL" }?.filePath
+        if (vocalPath == null || !File(vocalPath).exists()) {
+            _uiState.update { it.copy(statusBanner = "Primero graba una toma vocal o tarareo") }
+            return
+        }
+        val project = _uiState.value.project
+        viewModelScope.launch(Dispatchers.IO) {
+            val extracted = NativeAudioBridge.extractMidiFromWav(
+                wavPath = vocalPath,
+                bpm = project.bpm,
+                maxSteps = project.stepCount
+            )
+            if (extracted.isEmpty()) {
+                _uiState.update { it.copy(statusBanner = "No se detectaron notas claras (tararea más cerca del mic)") }
+                return@launch
+            }
+            val entities = extracted.map { (midi, step, dur) ->
+                MidiNoteEntity(
+                    projectId = project.id,
+                    midiNote = midi,
+                    startStep = step,
+                    durationSteps = dur,
+                    velocity = 0.88f,
+                    program = project.selectedProgram
+                )
+            }
+            repository.insertMidiNotes(entities)
+            _uiState.update {
+                it.copy(statusBanner = "YIN detectó ${entities.size} notas y las insertó en el Piano Roll")
+            }
+        }
+    }
+
+    fun renderSynthVoiceFromLastVocal() {
+        val vocalPath = _uiState.value.lastVocalPath
+            ?: _uiState.value.audioTracks.firstOrNull { it.trackType == "VOCAL" }?.filePath
+        if (vocalPath == null || !File(vocalPath).exists()) {
+            _uiState.update { it.copy(statusBanner = "Primero graba una toma vocal o tarareo") }
+            return
+        }
+        val projectId = _uiState.value.project.id.coerceAtLeast(1L)
+        val outFile = File(
+            getApplication<Application>().filesDir,
+            "projects/proj_$projectId/synth_voice_${System.currentTimeMillis()}.wav"
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = NativeAudioBridge.renderSynthVoice(vocalPath, outFile.absolutePath)
+            if (!ok || !outFile.exists()) {
+                _uiState.update { it.copy(statusBanner = "Error generando Voz Sintética") }
+                return@launch
+            }
+            val sourceDur = _uiState.value.audioTracks.firstOrNull { it.filePath == vocalPath }?.durationMs ?: 2000L
+            val num = _uiState.value.audioTracks.count { it.trackType == "SYNTH_VOICE" } + 1
+            repository.addAudioTrack(
+                AudioTrackEntity(
+                    projectId = projectId,
+                    name = "Voz Sintética #$num",
+                    trackType = "SYNTH_VOICE",
+                    filePath = outFile.absolutePath,
+                    durationMs = sourceDur
+                )
+            )
+            _uiState.update {
+                it.copy(statusBanner = "Voz Sintética #$num generada (oscilador/vocoder) y guardada en Timeline")
+            }
+        }
+    }
+
     private fun startPlayback() {
         if (!NativeAudioBridge.isRunning()) {
             NativeAudioBridge.startEngine()
@@ -403,6 +553,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     override fun onCleared() {
         super.onCleared()
         transportJob?.cancel()
+        if (_uiState.value.isRecordingVocal) {
+            vocalRecorder.stop()
+        }
         if (_uiState.value.isRecordingPiano) {
             NativeAudioBridge.stopOutputRecording()
         }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AudioTrackPlayer.h"
+#include "DspEffects.h"
 #include "LockFreeQueue.h"
 #include "Sf2Loader.h"
 #include "VoicePool.h"
@@ -37,6 +38,7 @@ public:
 
     void setMasterGain(float gain) noexcept;
     void setMaxPolyphony(int maxVoices) noexcept;
+    void setDspParams(const DspParams& params) noexcept;
     bool loadSoundFont(const std::string& filePath);
 
     // Grabación en tiempo real de notas de piano hacia archivo WAV
@@ -79,6 +81,7 @@ private:
     LockFreeQueue<AudioCommand, 256> commandQueue_;
     VoicePool voicePool_;
     AudioTrackPlayer trackPlayer_;
+    DspEffectsChain dspChain_;
 
     std::atomic<const Sf2Bank*> activeSf2_{nullptr};
     std::vector<std::unique_ptr<Sf2Bank>> loadedSf2History_;

@@ -29,6 +29,18 @@ object NativeAudioBridge {
     private external fun nativeRemoveAudioTrack(trackId: Int)
     private external fun nativeClearAudioTracks()
     private external fun nativeSetTracksPlaying(playing: Boolean, resetPosition: Boolean)
+    private external fun nativeSetDspParams(
+        eqLowDb: Float,
+        eqMidDb: Float,
+        eqHighDb: Float,
+        reverbMix: Float,
+        delayMix: Float,
+        compAmount: Float,
+        bitcrushMix: Float,
+        bpm: Float
+    )
+    private external fun nativeExtractMidiFromWav(wavPath: String, bpm: Int, maxSteps: Int): IntArray
+    private external fun nativeRenderSynthVoice(inputWavPath: String, outputWavPath: String): Boolean
 
     fun startEngine(): Boolean = if (libraryLoaded) nativeStartEngine() else false
 
@@ -98,5 +110,37 @@ object NativeAudioBridge {
 
     fun setTracksPlaying(playing: Boolean, resetPosition: Boolean = false) {
         if (libraryLoaded) nativeSetTracksPlaying(playing, resetPosition)
+    }
+
+    fun setDspParams(
+        eqLowDb: Float,
+        eqMidDb: Float,
+        eqHighDb: Float,
+        reverbMix: Float,
+        delayMix: Float,
+        compAmount: Float,
+        bitcrushMix: Float,
+        bpm: Float
+    ) {
+        if (libraryLoaded) {
+            nativeSetDspParams(eqLowDb, eqMidDb, eqHighDb, reverbMix, delayMix, compAmount, bitcrushMix, bpm)
+        }
+    }
+
+    /** Retorna tripletas (midiNote, startStep, durationSteps). */
+    fun extractMidiFromWav(wavPath: String, bpm: Int, maxSteps: Int): List<Triple<Int, Int, Int>> {
+        if (!libraryLoaded) return emptyList()
+        val raw = nativeExtractMidiFromWav(wavPath, bpm, maxSteps)
+        val out = ArrayList<Triple<Int, Int, Int>>(raw.size / 3)
+        var i = 0
+        while (i + 2 < raw.size) {
+            out.add(Triple(raw[i], raw[i + 1], raw[i + 2]))
+            i += 3
+        }
+        return out
+    }
+
+    fun renderSynthVoice(inputWavPath: String, outputWavPath: String): Boolean {
+        return if (libraryLoaded) nativeRenderSynthVoice(inputWavPath, outputWavPath) else false
     }
 }

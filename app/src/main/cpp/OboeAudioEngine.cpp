@@ -132,6 +132,10 @@ void OboeAudioEngine::setMaxPolyphony(int maxVoices) noexcept {
     commandQueue_.push(cmd);
 }
 
+void OboeAudioEngine::setDspParams(const DspParams& params) noexcept {
+    dspChain_.updateParams(params);
+}
+
 bool OboeAudioEngine::loadSoundFont(const std::string& filePath) {
     auto bank = Sf2Loader::loadFromFile(filePath);
     if (!bank) {
@@ -322,6 +326,7 @@ oboe::DataCallbackResult OboeAudioEngine::onAudioReady(
     }
 
     trackPlayer_.renderMixed(out, numFrames);
+    dspChain_.processStereo(out, numFrames, sr);
 
     // Soft-clipping estéreo maestro
     const int totalSamples = numFrames * 2;

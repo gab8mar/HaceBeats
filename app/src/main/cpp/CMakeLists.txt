@@ -14,6 +14,9 @@ add_library(
     VoicePool.cpp
     Sf2Loader.cpp
     AudioTrackPlayer.cpp
+    DspEffects.cpp
+    YinPitchDetector.cpp
+    SynthVoiceProcessor.cpp
 )
 
 find_library(log-lib log)

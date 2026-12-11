@@ -1,8 +1,11 @@
 #include "OboeAudioEngine.h"
+#include "SynthVoiceProcessor.h"
+#include "YinPitchDetector.h"
 
 #include <jni.h>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -180,6 +183,85 @@ Java_com_hacebeats_studio_audio_NativeAudioBridge_nativeSetTracksPlaying(
         jboolean playing,
         jboolean resetPosition) {
     getEngine().setTracksPlaying(playing == JNI_TRUE, resetPosition == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_hacebeats_studio_audio_NativeAudioBridge_nativeSetDspParams(
+        JNIEnv* /* env */,
+        jobject /* this */,
+        jfloat eqLowDb,
+        jfloat eqMidDb,
+        jfloat eqHighDb,
+        jfloat reverbMix,
+        jfloat delayMix,
+        jfloat compAmount,
+        jfloat bitcrushMix,
+        jfloat bpm) {
+    hacebeats::DspParams p{};
+    p.eqLowDb = eqLowDb;
+    p.eqMidDb = eqMidDb;
+    p.eqHighDb = eqHighDb;
+    p.reverbMix = reverbMix;
+    p.delayMix = delayMix;
+    p.compAmount = compAmount;
+    p.bitcrushMix = bitcrushMix;
+    p.bpm = bpm;
+    getEngine().setDspParams(p);
+}
+
+JNIEXPORT jintArray JNICALL
+Java_com_hacebeats_studio_audio_NativeAudioBridge_nativeExtractMidiFromWav(
+        JNIEnv* env,
+        jobject /* this */,
+        jstring wavPath,
+        jint bpm,
+        jint maxSteps) {
+    if (wavPath == nullptr) return env->NewIntArray(0);
+    const char* raw = env->GetStringUTFChars(wavPath, nullptr);
+    if (raw == nullptr) return env->NewIntArray(0);
+    const std::string path(raw);
+    env->ReleaseStringUTFChars(wavPath, raw);
+
+    const auto notes = hacebeats::YinPitchDetector::extractMidiFromWav(
+        path, static_cast<int>(bpm), static_cast<int>(maxSteps));
+
+    std::vector<jint> packed;
+    packed.reserve(notes.size() * 3);
+    for (const auto& n : notes) {
+        packed.push_back(n.midiNote);
+        packed.push_back(n.startStep);
+        packed.push_back(n.durationSteps);
+    }
+
+    jintArray result = env->NewIntArray(static_cast<jsize>(packed.size()));
+    if (result != nullptr && !packed.empty()) {
+        env->SetIntArrayRegion(result, 0, static_cast<jsize>(packed.size()), packed.data());
+    }
+    return result;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_hacebeats_studio_audio_NativeAudioBridge_nativeRenderSynthVoice(
+        JNIEnv* env,
+        jobject /* this */,
+        jstring inputWavPath,
+        jstring outputWavPath) {
+    if (inputWavPath == nullptr || outputWavPath == nullptr) return JNI_FALSE;
+    const char* inRaw = env->GetStringUTFChars(inputWavPath, nullptr);
+    const char* outRaw = env->GetStringUTFChars(outputWavPath, nullptr);
+    if (inRaw == nullptr || outRaw == nullptr) {
+        if (inRaw) env->ReleaseStringUTFChars(inputWavPath, inRaw);
+        if (outRaw) env->ReleaseStringUTFChars(outputWavPath, outRaw);
+        return JNI_FALSE;
+    }
+    const std::string inPath(inRaw);
+    const std::string outPath(outRaw);
+    env->ReleaseStringUTFChars(inputWavPath, inRaw);
+    env->ReleaseStringUTFChars(outputWavPath, outRaw);
+
+    return hacebeats::SynthVoiceProcessor::renderSynthVoiceFromWav(inPath, outPath)
+               ? JNI_TRUE
+               : JNI_FALSE;
 }
 
 }  // extern "C"

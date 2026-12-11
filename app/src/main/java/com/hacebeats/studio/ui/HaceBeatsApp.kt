@@ -162,6 +162,12 @@ fun HaceBeatsApp(studioViewModel: StudioViewModel = viewModel()) {
             composable(HaceBeatsDestination.TIMELINE.route) {
                 TimelineRemixScreen(
                     audioTracks = uiState.audioTracks,
+                    isRecordingVocal = uiState.isRecordingVocal,
+                    dspParams = uiState.dspParams,
+                    onToggleVocalRecord = studioViewModel::toggleVocalRecording,
+                    onConvertVocalToMidi = studioViewModel::convertLastVocalToMidi,
+                    onRenderSynthVoice = studioViewModel::renderSynthVoiceFromLastVocal,
+                    onUpdateDspParams = studioViewModel::updateDspParams,
                     onToggleTrackMute = studioViewModel::toggleTrackMute,
                     onDeleteTrack = studioViewModel::deleteTrack
                 )

@@ -183,7 +183,14 @@ fun HaceBeatsApp(studioViewModel: StudioViewModel = viewModel()) {
                 )
             }
             composable(HaceBeatsDestination.EXPORT.route) {
-                ExportScreen()
+                ExportScreen(
+                    performanceProfile = uiState.performanceProfile,
+                    isExporting = uiState.isExporting,
+                    exportStatus = uiState.exportStatus,
+                    lastExportedPath = uiState.lastExportedPath,
+                    audioTrackCount = uiState.audioTracks.size,
+                    onExportAndShare = studioViewModel::exportAndShareMp3
+                )
             }
         }
     }

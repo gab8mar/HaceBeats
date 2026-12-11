@@ -1,5 +1,9 @@
 package com.hacebeats.studio.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,6 +19,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -26,8 +32,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.hacebeats.studio.data.db.AudioTrackEntity
+import com.hacebeats.studio.ui.DspUiParams
 import com.hacebeats.studio.ui.theme.MatrixAmber
 import com.hacebeats.studio.ui.theme.MatrixBlack
 import com.hacebeats.studio.ui.theme.MatrixBorder
@@ -44,10 +53,25 @@ import kotlin.math.roundToInt
 @Composable
 fun TimelineRemixScreen(
     audioTracks: List<AudioTrackEntity>,
+    isRecordingVocal: Boolean,
+    dspParams: DspUiParams,
+    onToggleVocalRecord: () -> Unit,
+    onConvertVocalToMidi: () -> Unit,
+    onRenderSynthVoice: () -> Unit,
+    onUpdateDspParams: (DspUiParams) -> Unit,
     onToggleTrackMute: (AudioTrackEntity) -> Unit,
     onDeleteTrack: (AudioTrackEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            onToggleVocalRecord()
+        }
+    }
+
     var tempoScale by remember { mutableFloatStateOf(1.0f) }
     var pitchSemitones by remember { mutableIntStateOf(0) }
     var reverseEnabled by remember { mutableStateOf(false) }
@@ -66,7 +90,6 @@ fun TimelineRemixScreen(
             color = MatrixGreen
         )
 
-        // Pistas MIDI base + Pistas de Audio reales guardadas en Room
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -89,7 +112,7 @@ fun TimelineRemixScreen(
                         .padding(10.dp)
                 ) {
                     Text(
-                        text = "Sin pistas de audio grabadas aún. Presiona REC en el Piano Roll o barra superior para grabar tu interpretación y guardarla aquí.",
+                        text = "Sin pistas de audio aún. Usa REC PIANO o Grabar Voz abajo para añadir pistas al proyecto.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MatrixTextSecondary
                     )
@@ -105,7 +128,130 @@ fun TimelineRemixScreen(
             }
         }
 
-        // Controles de deformación Remix (se activan en DSP Fase 5)
+        // Estudio Vocal, Tarareo a MIDI (YIN) y Voz Sintética
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(MatrixSurface)
+                .border(1.dp, MatrixBorder, RoundedCornerShape(8.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "VOZ, TARAREO A MIDI (YIN) & VOZ SINTÉTICA",
+                style = MaterialTheme.typography.labelMedium,
+                color = MatrixGreen
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (isRecordingVocal) MatrixDanger else MatrixGreenContainer)
+                        .border(
+                            1.dp,
+                            if (isRecordingVocal) MatrixWhite else MatrixGreen,
+                            RoundedCornerShape(6.dp)
+                        )
+                        .clickable {
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (granted || isRecordingVocal) {
+                                onToggleVocalRecord()
+                            } else {
+                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (isRecordingVocal) "DETENER MIC" else "GRABAR VOZ",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isRecordingVocal) MatrixWhite else MatrixGreen
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MatrixSurfaceElevated)
+                        .border(1.dp, MatrixGreenDark, RoundedCornerShape(6.dp))
+                        .clickable(onClick = onConvertVocalToMidi)
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "TARAREO → MIDI",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MatrixWhite
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(MatrixSurfaceElevated)
+                    .border(1.dp, MatrixGreen, RoundedCornerShape(6.dp))
+                    .clickable(onClick = onRenderSynthVoice)
+                    .padding(vertical = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "GENERAR VOZ SINTÉTICA (VOCODER NO HUMANO)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MatrixGreen
+                )
+            }
+        }
+
+        // Cadena de Efectos DSP Gratuitos en C++17
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(MatrixSurface)
+                .border(1.dp, MatrixBorder, RoundedCornerShape(8.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = "EFECTOS DSP EN TIEMPO REAL (C++17)",
+                style = MaterialTheme.typography.labelMedium,
+                color = MatrixGreen
+            )
+
+            DspSliderRow("EQ Graves (120Hz)", dspParams.eqLowDb, -12f..12f, "${dspParams.eqLowDb.roundToInt()} dB") {
+                onUpdateDspParams(dspParams.copy(eqLowDb = it))
+            }
+            DspSliderRow("EQ Agudos (6kHz)", dspParams.eqHighDb, -12f..12f, "${dspParams.eqHighDb.roundToInt()} dB") {
+                onUpdateDspParams(dspParams.copy(eqHighDb = it))
+            }
+            DspSliderRow("Reverb Algorítmica", dspParams.reverbMix, 0f..0.8f, "${(dspParams.reverbMix * 100).roundToInt()}%") {
+                onUpdateDspParams(dspParams.copy(reverbMix = it))
+            }
+            DspSliderRow("Delay Sync BPM", dspParams.delayMix, 0f..0.75f, "${(dspParams.delayMix * 100).roundToInt()}%") {
+                onUpdateDspParams(dspParams.copy(delayMix = it))
+            }
+            DspSliderRow("Compresor Dinámico", dspParams.compAmount, 0f..1f, "${(dspParams.compAmount * 100).roundToInt()}%") {
+                onUpdateDspParams(dspParams.copy(compAmount = it))
+            }
+            DspSliderRow("Bitcrusher / Dist", dspParams.bitcrushMix, 0f..1f, "${(dspParams.bitcrushMix * 100).roundToInt()}%") {
+                onUpdateDspParams(dspParams.copy(bitcrushMix = it))
+            }
+        }
+
+        // Deformación Remix (Fase 5 WSOLA)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -116,7 +262,7 @@ fun TimelineRemixScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "DEFORMACIÓN DE PISTA (REMIX / VOCAL)",
+                text = "DEFORMACIÓN DE PISTA (REMIX)",
                 style = MaterialTheme.typography.labelMedium,
                 color = MatrixGreen
             )
@@ -200,6 +346,36 @@ fun TimelineRemixScreen(
                 color = MatrixTextSecondary
             )
         }
+    }
+}
+
+@Composable
+private fun DspSliderRow(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    valueLabel: String,
+    onValueChange: (Float) -> Unit
+) {
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(text = label, style = MaterialTheme.typography.bodySmall, color = MatrixWhite)
+            Text(text = valueLabel, style = MaterialTheme.typography.labelSmall, color = MatrixGreen)
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = range,
+            colors = SliderDefaults.colors(
+                thumbColor = MatrixGreen,
+                activeTrackColor = MatrixGreenDark,
+                inactiveTrackColor = MatrixSurfaceElevated
+            ),
+            modifier = Modifier.height(28.dp)
+        )
     }
 }
 

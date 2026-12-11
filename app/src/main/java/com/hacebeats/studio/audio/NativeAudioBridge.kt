@@ -23,6 +23,12 @@ object NativeAudioBridge {
     private external fun nativeSetMaxPolyphony(maxVoices: Int)
     private external fun nativeGetActiveVoices(): Int
     private external fun nativeGetEngineInfo(): String
+    private external fun nativeStartOutputRecording(filePath: String): Boolean
+    private external fun nativeStopOutputRecording(): Long
+    private external fun nativeLoadAudioTrack(trackId: Int, filePath: String, volume: Float, muted: Boolean): Boolean
+    private external fun nativeRemoveAudioTrack(trackId: Int)
+    private external fun nativeClearAudioTracks()
+    private external fun nativeSetTracksPlaying(playing: Boolean, resetPosition: Boolean)
 
     fun startEngine(): Boolean = if (libraryLoaded) nativeStartEngine() else false
 
@@ -68,5 +74,29 @@ object NativeAudioBridge {
         } else {
             "C++17 NDK no disponible"
         }
+    }
+
+    fun startOutputRecording(filePath: String): Boolean {
+        return if (libraryLoaded) nativeStartOutputRecording(filePath) else false
+    }
+
+    fun stopOutputRecording(): Long {
+        return if (libraryLoaded) nativeStopOutputRecording() else 0L
+    }
+
+    fun loadAudioTrack(trackId: Int, filePath: String, volume: Float = 1.0f, muted: Boolean = false): Boolean {
+        return if (libraryLoaded) nativeLoadAudioTrack(trackId, filePath, volume, muted) else false
+    }
+
+    fun removeAudioTrack(trackId: Int) {
+        if (libraryLoaded) nativeRemoveAudioTrack(trackId)
+    }
+
+    fun clearAudioTracks() {
+        if (libraryLoaded) nativeClearAudioTracks()
+    }
+
+    fun setTracksPlaying(playing: Boolean, resetPosition: Boolean = false) {
+        if (libraryLoaded) nativeSetTracksPlaying(playing, resetPosition)
     }
 }
